@@ -52,7 +52,7 @@ if [ -f systemd/outlook-pst.service ]; then
     systemctl daemon-reload
     systemctl enable outlook-pst.service
     systemctl restart outlook-pst.service
-    echo "✓ Service outlook-pst.service enabled and started on port 80."
+    echo "[OK] Service outlook-pst.service enabled and started on port 80."
 fi
 
 # 5. Done

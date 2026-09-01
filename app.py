@@ -279,7 +279,7 @@ def list_psts():
             total_src_size = sum(x["size_bytes"] for x in pst_files if not "Combined" in x["path"])
             pst_files.insert(0, {
                 "path": COMBINED_ALIAS,
-                "filename": f"★ Combined Master Archive (All Mailboxes - {comb_count:,} items)",
+                "filename": f"Combined Master Archive (All Mailboxes - {comb_count:,} items)",
                 "size_bytes": total_src_size,
                 "formatted_size": PSTParser._format_size(total_src_size),
                 "is_active": (active_pst_path == COMBINED_ALIAS),
