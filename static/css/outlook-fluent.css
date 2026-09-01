@@ -974,13 +974,81 @@ html, body {
   margin-top: 4px;
 }
 
+.recipients-label {
+  font-weight: 600;
+  color: var(--reading-meta-label);
+  font-size: 12px;
+  margin-right: 2px;
+  white-space: nowrap;
+}
+
 .recipient-chip {
+  display: inline-flex;
+  align-items: center;
   background-color: var(--chip-bg);
   border: 1px solid var(--chip-border);
   color: var(--chip-text);
   padding: 2px 8px;
   border-radius: 12px;
   font-size: 12px;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.recipient-chip:hover {
+  background-color: var(--mail-item-hover);
+  border-color: var(--accent-blue);
+}
+
+.recipient-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--chip-bg);
+  border: 1px solid var(--chip-border);
+  color: var(--accent-blue);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 12px;
+  cursor: pointer;
+  outline: none;
+  transition: all 0.15s ease;
+}
+
+.recipient-toggle-btn:hover {
+  background-color: var(--accent-blue-light, rgba(0, 120, 212, 0.12));
+  border-color: var(--accent-blue);
+}
+
+.recipients-full-drawer {
+  margin-top: 6px;
+  padding: 10px 12px;
+  background-color: var(--chip-bg);
+  border: 1px solid var(--chip-border);
+  border-radius: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: fadeIn 0.15s ease-out;
+}
+
+.recipients-drawer-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.recipients-drawer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: 1;
 }
 
 /* Attachment Tray */

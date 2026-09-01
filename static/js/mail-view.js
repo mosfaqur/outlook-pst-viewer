@@ -436,61 +436,8 @@ const MailView = {
     const initials = this.getInitials(detail.sender_name || detail.sender_email || "OL");
     const fullDate = this.formatFullDateTime(detail.timestamp, detail.date_str);
 
-    // Build recipients chips
-    let toHtml = "";
-    if (detail.recipients && detail.recipients.length > 0) {
-      const toList = detail.recipients.filter(r => r.type === "to");
-      const ccList = detail.recipients.filter(r => r.type === "cc");
-      const bccList = detail.recipients.filter(r => r.type === "bcc");
-
-      if (toList.length > 0) {
-        toHtml += `<span style="font-weight: 600; color: var(--reading-meta-label); margin-right: 4px;">To:</span>`;
-        toHtml += toList.map(r => {
-          const hasEmail = r.email && r.email.trim();
-          const hasName = r.name && r.name.trim();
-          const isSame = hasName && hasEmail && r.name.toLowerCase() === r.email.toLowerCase();
-
-          return `
-            <span class="recipient-chip" title="${this.escapeHtml(r.email || r.name)}">
-              ${hasName && !isSame ? `<span style="font-weight: 500;">${this.escapeHtml(r.name)}</span>` : ''}
-              ${hasEmail ? `<span style="color: var(--accent-blue); ${hasName && !isSame ? 'margin-left: 4px; font-size: 11px;' : 'font-size: 12px;'}">&lt;${this.escapeHtml(r.email)}&gt;</span>` : (!hasName ? '' : '')}
-            </span>
-          `;
-        }).join(" ");
-      }
-
-      if (ccList.length > 0) {
-        toHtml += `<span style="font-weight: 600; color: var(--reading-meta-label); margin-left: 10px; margin-right: 4px;">Cc:</span>`;
-        toHtml += ccList.map(r => {
-          const hasEmail = r.email && r.email.trim();
-          const hasName = r.name && r.name.trim();
-          const isSame = hasName && hasEmail && r.name.toLowerCase() === r.email.toLowerCase();
-
-          return `
-            <span class="recipient-chip" title="${this.escapeHtml(r.email || r.name)}">
-              ${hasName && !isSame ? `<span style="font-weight: 500;">${this.escapeHtml(r.name)}</span>` : ''}
-              ${hasEmail ? `<span style="color: var(--accent-blue); ${hasName && !isSame ? 'margin-left: 4px; font-size: 11px;' : 'font-size: 12px;'}">&lt;${this.escapeHtml(r.email)}&gt;</span>` : ''}
-            </span>
-          `;
-        }).join(" ");
-      }
-
-      if (bccList.length > 0) {
-        toHtml += `<span style="font-weight: 600; color: var(--reading-meta-label); margin-left: 10px; margin-right: 4px;">Bcc:</span>`;
-        toHtml += bccList.map(r => {
-          const hasEmail = r.email && r.email.trim();
-          const hasName = r.name && r.name.trim();
-          return `
-            <span class="recipient-chip" title="${this.escapeHtml(r.email || r.name)}">
-              ${hasName ? `<span style="font-weight: 500;">${this.escapeHtml(r.name)}</span>` : ''}
-              ${hasEmail ? `<span style="color: var(--accent-blue); margin-left: 4px; font-size: 11px;">&lt;${this.escapeHtml(r.email)}&gt;</span>` : ''}
-            </span>
-          `;
-        }).join(" ");
-      }
-    } else if (detail.to_display) {
-      toHtml = `<span style="font-weight: 600; color: var(--reading-meta-label); margin-right: 4px;">To:</span><span class="recipient-chip">${this.escapeHtml(detail.to_display)}</span>`;
-    }
+    // Build collapsible recipients drawer
+    const recipientsHtml = this.buildRecipientsHtml(detail);
 
     // Build attachments tray
     let attachmentsHtml = "";
@@ -562,8 +509,8 @@ const MailView = {
               </div>
               <span class="reading-timestamp">${fullDate}</span>
             </div>
-            <div class="reading-recipients-row">
-              ${toHtml}
+            <div class="reading-recipients-container">
+              ${recipientsHtml}
             </div>
           </div>
         </div>
@@ -1097,6 +1044,149 @@ const MailView = {
       await API.toggleFlag(msg.folder_path, msg.msg_index, newState);
     } catch (e) {
       console.error(e);
+    }
+  },
+
+  buildRecipientsHtml(detail) {
+    if (!detail) return "";
+
+    let toList = [];
+    let ccList = [];
+    let bccList = [];
+
+    if (detail.recipients && detail.recipients.length > 0) {
+      toList = detail.recipients.filter(r => r.type === "to");
+      ccList = detail.recipients.filter(r => r.type === "cc");
+      bccList = detail.recipients.filter(r => r.type === "bcc");
+    } else if (detail.to_display) {
+      const rawTos = detail.to_display.split(/;/).map(s => s.trim()).filter(Boolean);
+      toList = rawTos.map(s => {
+        const match = s.match(/(.*?)(?:<([^>]+)>)?$/);
+        const name = match && match[1] ? match[1].trim() : s;
+        const email = match && match[2] ? match[2].trim() : (s.includes("@") ? s : "");
+        return { name: name || email, email: email, type: "to" };
+      });
+      if (detail.cc_display) {
+        const rawCcs = detail.cc_display.split(/;/).map(s => s.trim()).filter(Boolean);
+        ccList = rawCcs.map(s => {
+          const match = s.match(/(.*?)(?:<([^>]+)>)?$/);
+          const name = match && match[1] ? match[1].trim() : s;
+          const email = match && match[2] ? match[2].trim() : (s.includes("@") ? s : "");
+          return { name: name || email, email: email, type: "cc" };
+        });
+      }
+    }
+
+    const totalCount = toList.length + ccList.length + bccList.length;
+    if (totalCount === 0) return "";
+
+    const renderChip = (r) => {
+      const hasEmail = r.email && r.email.trim();
+      const hasName = r.name && r.name.trim();
+      const isSame = hasName && hasEmail && r.name.toLowerCase() === r.email.toLowerCase();
+      const tooltip = this.escapeHtml(r.email ? (r.name && !isSame ? `${r.name} <${r.email}>` : r.email) : r.name);
+
+      return `
+        <span class="recipient-chip" title="${tooltip}">
+          ${hasName && !isSame ? `<span style="font-weight: 500;">${this.escapeHtml(r.name)}</span>` : ''}
+          ${hasEmail ? `<span style="color: var(--accent-blue); ${hasName && !isSame ? 'margin-left: 4px; font-size: 11px;' : 'font-size: 12px;'}">&lt;${this.escapeHtml(r.email)}&gt;</span>` : (!hasName ? '' : '')}
+        </span>
+      `;
+    };
+
+    // If small number of recipients (<= 4 total), show them all inline cleanly
+    const isLargeList = totalCount > 4 || toList.length > 3 || ccList.length > 2;
+
+    if (!isLargeList) {
+      let html = `<div class="reading-recipients-row">`;
+      if (toList.length > 0) {
+        html += `<span class="recipients-label">To:</span>` + toList.map(renderChip).join(" ");
+      }
+      if (ccList.length > 0) {
+        html += `<span class="recipients-label" style="margin-left: 8px;">Cc:</span>` + ccList.map(renderChip).join(" ");
+      }
+      if (bccList.length > 0) {
+        html += `<span class="recipients-label" style="margin-left: 8px;">Bcc:</span>` + bccList.map(renderChip).join(" ");
+      }
+      html += `</div>`;
+      return html;
+    }
+
+    // Collapsed summary view (show first 3 To and first 2 Cc)
+    const collapsedTo = toList.slice(0, 3);
+    const collapsedCc = ccList.slice(0, 2);
+    const hiddenCount = totalCount - (collapsedTo.length + collapsedCc.length);
+
+    let summaryHtml = `<div class="reading-recipients-row" id="recipients-collapsed-view">`;
+    if (collapsedTo.length > 0) {
+      summaryHtml += `<span class="recipients-label">To:</span>` + collapsedTo.map(renderChip).join(" ");
+    }
+    if (collapsedCc.length > 0) {
+      summaryHtml += `<span class="recipients-label" style="margin-left: 8px;">Cc:</span>` + collapsedCc.map(renderChip).join(" ");
+    }
+    if (hiddenCount > 0) {
+      summaryHtml += `
+        <button class="recipient-toggle-btn" onclick="MailView.toggleRecipientsDrawer(true)" title="Click to view all ${totalCount} recipients">
+          +${hiddenCount} more ▾
+        </button>
+      `;
+    }
+    summaryHtml += `</div>`;
+
+    // Expanded drawer view
+    let expandedHtml = `
+      <div class="recipients-full-drawer" id="recipients-expanded-view" style="display: none;">
+        <div class="recipients-drawer-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--reading-meta-label);">
+          <span>All Recipients (${totalCount})</span>
+          <button class="recipient-toggle-btn" onclick="MailView.toggleRecipientsDrawer(false)">
+            Show less ▴
+          </button>
+        </div>
+    `;
+
+    if (toList.length > 0) {
+      expandedHtml += `
+        <div class="recipients-drawer-row">
+          <span class="recipients-label" style="min-width: 48px;">To (${toList.length}):</span>
+          <div class="recipients-drawer-chips">${toList.map(renderChip).join(" ")}</div>
+        </div>
+      `;
+    }
+
+    if (ccList.length > 0) {
+      expandedHtml += `
+        <div class="recipients-drawer-row">
+          <span class="recipients-label" style="min-width: 48px;">Cc (${ccList.length}):</span>
+          <div class="recipients-drawer-chips">${ccList.map(renderChip).join(" ")}</div>
+        </div>
+      `;
+    }
+
+    if (bccList.length > 0) {
+      expandedHtml += `
+        <div class="recipients-drawer-row">
+          <span class="recipients-label" style="min-width: 48px;">Bcc (${bccList.length}):</span>
+          <div class="recipients-drawer-chips">${bccList.map(renderChip).join(" ")}</div>
+        </div>
+      `;
+    }
+
+    expandedHtml += `</div>`;
+
+    return summaryHtml + expandedHtml;
+  },
+
+  toggleRecipientsDrawer(expand) {
+    const collapsed = document.getElementById("recipients-collapsed-view");
+    const expanded = document.getElementById("recipients-expanded-view");
+    if (!collapsed || !expanded) return;
+
+    if (expand) {
+      collapsed.style.display = "none";
+      expanded.style.display = "flex";
+    } else {
+      collapsed.style.display = "flex";
+      expanded.style.display = "none";
     }
   },
 
