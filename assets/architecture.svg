@@ -1,0 +1,200 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F172A"/>
+    </marker>
+    <marker id="arrow-both" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F172A"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect width="1920" height="1080" fill="#FFFFFF"/>
+
+  <!-- Top Title Header -->
+  <text x="960" y="70" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="28" font-weight="700" fill="#0F172A" letter-spacing="-0.5">Outlook PST Web Viewer &amp; Deduplication Engine — System Architecture</text>
+  <text x="960" y="100" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="15" font-weight="400" fill="#64748B">3-Tier High Performance Archival &amp; Full-Text Retrieval Architecture</text>
+
+  <!-- COLUMN 1: WEB BROWSER (SPA) -->
+  <text x="270" y="155" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="700" fill="#0F172A">Web Browser (SPA)</text>
+  <text x="270" y="178" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="500" fill="#64748B">Client Presentation Layer</text>
+  <rect x="70" y="200" width="400" height="800" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="6,6"/>
+
+  <g transform="translate(100, 360)">
+    <rect width="340" height="280" rx="8" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.5"/>
+    <g transform="translate(142, 35)">
+      <rect x="0" y="0" width="56" height="42" rx="4" fill="none" stroke="#000000" stroke-width="2"/>
+      <line x1="0" y1="12" x2="56" y2="12" stroke="#000000" stroke-width="1.5"/>
+      <circle cx="8" cy="6" r="2" fill="#000000"/>
+      <circle cx="16" cy="6" r="2" fill="#000000"/>
+      <circle cx="24" cy="6" r="2" fill="#000000"/>
+      <rect x="8" y="18" width="16" height="18" rx="2" fill="none" stroke="#000000" stroke-width="1.5"/>
+      <line x1="28" y1="20" x2="48" y2="20" stroke="#000000" stroke-width="1.5"/>
+      <line x1="28" y1="26" x2="44" y2="26" stroke="#000000" stroke-width="1.5"/>
+      <line x1="28" y1="32" x2="40" y2="32" stroke="#000000" stroke-width="1.5"/>
+    </g>
+    <text x="170" y="125" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" font-weight="700" fill="#0F172A">Fluent UI Interface</text>
+    <text x="170" y="150" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="500" fill="#475569">(HTML5 / CSS3 / Vanilla JS)</text>
+    <line x1="30" y1="175" x2="310" y2="175" stroke="#F1F5F9" stroke-width="1.5"/>
+    <text x="170" y="202" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" fill="#64748B">• Microsoft Fluent 365 Layout</text>
+    <text x="170" y="224" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" fill="#64748B">• Virtualized Message Scrolling</text>
+    <text x="170" y="246" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" fill="#64748B">• In-Browser Document Viewer Modal</text>
+  </g>
+
+  <!-- COLUMN 2: FASTAPI SERVER (:80 / :8080) -->
+  <text x="960" y="155" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="700" fill="#0F172A">FastAPI Server (:80 / :8080)</text>
+  <text x="960" y="178" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="500" fill="#64748B">Application &amp; Processing Engine</text>
+  <rect x="670" y="200" width="580" height="800" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="6,6"/>
+
+  <!-- Card 2: FastAPI REST Endpoints -->
+  <g transform="translate(710, 230)">
+    <rect width="500" height="110" rx="8" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.5"/>
+    <g transform="translate(30, 28)">
+      <rect x="0" y="0" width="44" height="44" rx="6" fill="none" stroke="#000000" stroke-width="2"/>
+      <path d="M 24 8 L 14 24 L 22 24 L 18 36 L 32 18 L 24 18 Z" fill="none" stroke="#000000" stroke-width="1.8" stroke-linejoin="round"/>
+    </g>
+    <text x="95" y="48" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="700" fill="#0F172A">FastAPI REST Endpoints</text>
+    <text x="95" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="500" fill="#475569">(/api/messages, /api/search, /api/attachment)</text>
+    <text x="95" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#64748B">Async I/O Routing • Streaming Responses • EML Export</text>
+  </g>
+
+  <!-- Card 3: PSTParser (pypff) -->
+  <g transform="translate(710, 390)">
+    <rect width="500" height="110" rx="8" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.5"/>
+    <g transform="translate(30, 28)">
+      <rect x="0" y="0" width="44" height="44" rx="6" fill="none" stroke="#000000" stroke-width="2"/>
+      <circle cx="22" cy="22" r="8" fill="none" stroke="#000000" stroke-width="2"/>
+      <path d="M 22 6 L 22 10 M 22 34 L 22 38 M 6 22 L 10 22 M 34 22 L 38 22 M 11 11 L 14 14 M 30 30 L 33 33 M 11 33 L 14 30 M 30 14 L 33 11" stroke="#000000" stroke-width="2"/>
+    </g>
+    <text x="95" y="48" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="700" fill="#0F172A">PSTParser (pypff)</text>
+    <text x="95" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="500" fill="#475569">Thread-Safe Raw Extraction</text>
+    <text x="95" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#64748B">MAPI Property Extraction • RTF/HTML Body Decompression</text>
+  </g>
+
+  <!-- Card 4: Headless LibreOffice Engine -->
+  <g transform="translate(710, 580)">
+    <rect width="500" height="110" rx="8" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.5"/>
+    <g transform="translate(30, 28)">
+      <rect x="0" y="0" width="44" height="44" rx="6" fill="none" stroke="#000000" stroke-width="2"/>
+      <path d="M 12 12 L 24 12 L 32 20 L 32 34 L 12 34 Z" fill="none" stroke="#000000" stroke-width="1.8"/>
+      <path d="M 24 12 L 24 20 L 32 20" fill="none" stroke="#000000" stroke-width="1.5"/>
+      <path d="M 18 26 L 26 26" stroke="#000000" stroke-width="1.5"/>
+    </g>
+    <text x="95" y="48" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="700" fill="#0F172A">Headless LibreOffice Engine</text>
+    <text x="95" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="500" fill="#475569">DOCX / PPTX / XLSX / VSD -> High-Fidelity PDF</text>
+    <text x="95" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#64748B">Isolated User Profile Subprocesses • Multi-Format Conversion</text>
+  </g>
+
+  <!-- Card 5: SHA-256 Preview Cache -->
+  <g transform="translate(710, 800)">
+    <rect width="500" height="110" rx="8" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.5"/>
+    <g transform="translate(30, 28)">
+      <rect x="0" y="0" width="44" height="44" rx="6" fill="none" stroke="#000000" stroke-width="2"/>
+      <rect x="14" y="18" width="16" height="14" rx="2" fill="none" stroke="#000000" stroke-width="1.8"/>
+      <path d="M 17 18 L 17 14 C 17 11 27 11 27 14 L 27 18" fill="none" stroke="#000000" stroke-width="1.8"/>
+    </g>
+    <text x="95" y="48" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="700" fill="#0F172A">SHA-256 Preview Cache</text>
+    <text x="95" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="500" fill="#475569">(/tmp/pst_preview_cache)</text>
+    <text x="95" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#64748B">Content-Addressed PDF Storage • Sub-10ms Instant Retrieval</text>
+  </g>
+
+  <!-- COLUMN 3: DISK STORAGE -->
+  <text x="1650" y="155" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="700" fill="#0F172A">Disk Storage</text>
+  <text x="1650" y="178" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="500" fill="#64748B">Persistent Raw Archives &amp; Index Database</text>
+  <rect x="1440" y="200" width="420" height="800" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="6,6"/>
+
+  <!-- Card 6: Backup_2024.pst -->
+  <g transform="translate(1470, 230)">
+    <rect width="360" height="110" rx="8" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.5"/>
+    <g transform="translate(24, 28)">
+      <rect x="0" y="0" width="44" height="44" rx="6" fill="none" stroke="#000000" stroke-width="2"/>
+      <path d="M 12 10 L 24 10 L 32 18 L 32 34 L 12 34 Z" fill="none" stroke="#000000" stroke-width="1.8"/>
+      <text x="22" y="28" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="9" font-weight="700" fill="#000000">PST</text>
+    </g>
+    <text x="85" y="48" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="700" fill="#0F172A">Backup_2024.pst</text>
+    <text x="85" y="70" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="500" fill="#475569">(Base Snapshot - 15 GB)</text>
+    <text x="85" y="90" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#64748B">36,806 Messages • Outlook 2016+</text>
+  </g>
+
+  <!-- Card 7: Backup_2025.pst -->
+  <g transform="translate(1470, 390)">
+    <rect width="360" height="110" rx="8" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.5"/>
+    <g transform="translate(24, 28)">
+      <rect x="0" y="0" width="44" height="44" rx="6" fill="none" stroke="#000000" stroke-width="2"/>
+      <path d="M 12 10 L 24 10 L 32 18 L 32 34 L 12 34 Z" fill="none" stroke="#000000" stroke-width="1.8"/>
+      <text x="22" y="28" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="9" font-weight="700" fill="#000000">PST</text>
+    </g>
+    <text x="85" y="48" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="700" fill="#0F172A">Backup_2025.pst</text>
+    <text x="85" y="70" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="500" fill="#475569">(Historical Archive - 51 GB)</text>
+    <text x="85" y="90" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#64748B">61,305 Historical Unique Messages</text>
+  </g>
+
+  <!-- Card 8: SQLite Master Database -->
+  <g transform="translate(1470, 580)">
+    <rect width="360" height="240" rx="8" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.5"/>
+    <g transform="translate(24, 28)">
+      <ellipse cx="22" cy="10" rx="18" ry="6" fill="none" stroke="#000000" stroke-width="2"/>
+      <path d="M 4 10 L 4 34 C 4 38 40 38 40 34 L 40 10" fill="none" stroke="#000000" stroke-width="2"/>
+      <path d="M 4 18 C 4 22 40 22 40 18" fill="none" stroke="#000000" stroke-width="1.8"/>
+      <path d="M 4 26 C 4 30 40 30 40 26" fill="none" stroke="#000000" stroke-width="1.8"/>
+    </g>
+    <text x="85" y="45" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="15" font-weight="700" fill="#0F172A">SQLite Master Database</text>
+    <text x="85" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#2563EB">(pst_index.db)</text>
+    <line x1="20" y1="85" x2="340" y2="85" stroke="#E2E8F0" stroke-width="1.5"/>
+    <text x="30" y="115" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0F172A">• Metadata &amp; Folder Tree (60 folders)</text>
+    <text x="30" y="140" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0F172A">• FTS5 Full-Text Search Index</text>
+    <text x="45" y="160" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#64748B">3-Tier Stemming &amp; Unary Query Optimization</text>
+    <text x="30" y="188" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0F172A">• Deduplication Signatures</text>
+    <text x="45" y="208" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#64748B">SHA-256 Subject / Timestamp / Hash Map</text>
+  </g>
+
+  <!-- CONNECTORS & LABELS -->
+  <!-- Wire 1 -->
+  <path d="M 440 450 L 575 450 L 575 285 L 710 285" fill="none" stroke="#0F172A" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow-both)"/>
+  <g transform="translate(485, 345)">
+    <rect x="0" y="0" width="180" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1"/>
+    <text x="90" y="17" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" fill="#0F172A">JSON API / PDF Stream</text>
+  </g>
+
+  <!-- Wire 2 -->
+  <path d="M 1210 285 L 1340 285 L 1340 680 L 1470 680" fill="none" stroke="#0F172A" stroke-width="2" marker-end="url(#arrow)"/>
+  <g transform="translate(1260, 480)">
+    <rect x="0" y="0" width="160" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1"/>
+    <text x="80" y="17" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" fill="#0F172A">FTS5 Query (&lt;25ms)</text>
+  </g>
+
+  <!-- Wire 3 -->
+  <path d="M 960 340 L 960 390" fill="none" stroke="#0F172A" stroke-width="2" marker-end="url(#arrow)"/>
+  <g transform="translate(850, 352)">
+    <rect x="0" y="0" width="220" height="24" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1"/>
+    <text x="110" y="16" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" fill="#0F172A">Read Email / Attachments</text>
+  </g>
+
+  <!-- Wire 4 -->
+  <path d="M 1210 425 L 1320 425 L 1320 285 L 1470 285" fill="none" stroke="#0F172A" stroke-width="2" marker-end="url(#arrow)"/>
+  <g transform="translate(1250, 335)">
+    <rect x="0" y="0" width="140" height="24" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1"/>
+    <text x="70" y="16" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" fill="#0F172A">Binary Block Read</text>
+  </g>
+
+  <!-- Wire 5 -->
+  <path d="M 1210 455 L 1470 455" fill="none" stroke="#0F172A" stroke-width="2" marker-end="url(#arrow)"/>
+  <g transform="translate(1250, 443)">
+    <rect x="0" y="0" width="140" height="24" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1"/>
+    <text x="70" y="16" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" fill="#0F172A">Binary Block Read</text>
+  </g>
+
+  <!-- Wire 6 -->
+  <path d="M 800 340 L 800 580" fill="none" stroke="#0F172A" stroke-width="2" marker-end="url(#arrow)"/>
+  <g transform="translate(715, 525)">
+    <rect x="0" y="0" width="170" height="24" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1"/>
+    <text x="85" y="16" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" fill="#0F172A">Convert Office Docs</text>
+  </g>
+
+  <!-- Wire 7 -->
+  <path d="M 960 690 L 960 800" fill="none" stroke="#0F172A" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow-both)"/>
+  <g transform="translate(870, 735)">
+    <rect x="0" y="0" width="180" height="24" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1"/>
+    <text x="90" y="16" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" fill="#0F172A">Cache PDF Previews</text>
+  </g>
+</svg>

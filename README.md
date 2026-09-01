@@ -68,32 +68,40 @@ Integrated viewer for Word documents (`.docx`), PowerPoint slide decks (`.pptx`)
 
 ## System Architecture
 
+![3-Tier System Architecture Diagram](assets/screenshots/architecture.jpg)
+
 ```mermaid
-flowchart TD
-    subgraph Client["Web Browser (SPA)"]
-        UI["Fluent UI Interface\n(HTML5 / CSS3 / Vanilla JS)"]
+flowchart LR
+    subgraph Client ["Web Browser (SPA)"]
+        UI["<b>Fluent UI Interface</b><br/>(HTML5 / CSS3 / Vanilla JS)"]
     end
 
-    subgraph Backend["FastAPI Server (:80 / :8080)"]
-        API["FastAPI REST Endpoints\n(/api/messages, /api/search, /api/attachment)"]
-        Parser["PSTParser (pypff)\nThread-Safe Raw Extraction"]
-        LibO["Headless LibreOffice Engine\nDOCX/PPTX/XLSX -> PDF"]
-        Cache["SHA-256 Preview Cache\n(/tmp/pst_preview_cache)"]
+    subgraph Backend ["FastAPI Server (:80 / :8080)"]
+        direction TB
+        API["<b>FastAPI REST Endpoints</b><br/>(/api/messages, /api/search, /api/attachment)"]
+        Parser["<b>PSTParser (pypff)</b><br/>Thread-Safe Raw Extraction"]
+        LibO["<b>Headless LibreOffice Engine</b><br/>DOCX/PPTX/XLSX to PDF"]
+        Cache["<b>SHA-256 Preview Cache</b><br/>(/tmp/pst_preview_cache)"]
+
+        API -->|"Read Email / Attachments"| Parser
+        API -->|"Convert Office Docs"| LibO
+        LibO <-->|"Cache PDF Previews"| Cache
     end
 
-    subgraph Storage["Disk Storage"]
-        PST1["Nokia_Backup_25-06-2025.pst\n(Base Snapshot - 15 GB)"]
-        PST2["Nokia_Backup_2025-a.pst\n(Historical Archive - 51 GB)"]
-        DB["SQLite Master Database (pst_index.db)\n• Metadata & Folder Tree\n• FTS5 Full-Text Search Index\n• Deduplication Signatures"]
+    subgraph Storage ["Disk Storage"]
+        direction TB
+        PST1["<b>Backup_25-06-2025.pst</b><br/>(Base Snapshot - 15 GB)"]
+        PST2["<b>Backup_2025-a.pst</b><br/>(Historical Archive - 51 GB)"]
+        DB["<b>SQLite Master Database (pst_index.db)</b><br/>• Metadata and Folder Tree<br/>• FTS5 Full-Text Search Index<br/>• Deduplication Signatures"]
     end
 
     UI <-->|"JSON API / PDF Stream"| API
-    API -->|"FTS5 Query (<25ms)"| DB
-    API -->|"Read Email / Attachments"| Parser
+    API -->|"FTS5 Query (&lt;25ms)"| DB
     Parser -->|"Binary Block Read"| PST1
     Parser -->|"Binary Block Read"| PST2
-    API -->|"Convert Office Docs"| LibO
-    LibO <-->|"Cache PDF Previews"| Cache
+
+    classDef standard fill:#FFFFFF,stroke:#0F172A,stroke-width:1.5px;
+    class UI,API,Parser,LibO,Cache,PST1,PST2,DB standard;
 ```
 
 ---
