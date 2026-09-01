@@ -1,0 +1,19 @@
+version: '3.8'
+
+services:
+  pst-viewer:
+    build: .
+    container_name: outlook-pst-viewer
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    volumes:
+      # Mount folder containing your .pst files into /data
+      - ./data:/data
+      - pst_cache:/tmp/pst_preview_cache
+    environment:
+      - PST_SEARCH_PATHS=/data
+      - PST_DB_PATH=/data/pst_index.db
+
+volumes:
+  pst_cache:

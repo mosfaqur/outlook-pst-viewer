@@ -1,0 +1,46 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# PST files and raw archives (CRITICAL: do not commit email data)
+*.pst
+*.ost
+*.msg
+*.eml
+*.mbox
+*.db
+*.db-journal
+*.db-wal
+*.sqlite
+*.sqlite3
+pst_index.db
+
+# Preview cache and temporary files
+/tmp/
+preview_cache/
+.preview_cache/
+*.pdf.cache
+temp_*
+
+# Environments and IDE
+.env
+.venv
+env/
+venv/
+ENV/
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db

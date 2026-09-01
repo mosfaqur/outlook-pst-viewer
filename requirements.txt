@@ -1,0 +1,9 @@
+fastapi>=0.110.0
+uvicorn[standard]>=0.28.0
+pypff-python>=20211114
+compressed-rtf>=1.0.6
+striprtf>=0.0.26
+beautifulsoup4>=4.12.3
+python-multipart>=0.0.9
+aiofiles>=23.2.1
+pydantic>=2.6.0
