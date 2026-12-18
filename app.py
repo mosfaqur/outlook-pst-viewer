@@ -5,9 +5,12 @@ FastAPI server providing PST email browsing, search, attachment handling, calend
 
 import os
 import io
+import re
 import glob
 import zipfile
 import hashlib
+import sqlite3
+import tempfile
 import subprocess
 import logging
 from typing import Optional, List, Dict, Any, Tuple
@@ -43,18 +46,54 @@ COMBINED_ALIAS = "/root/Nokia_Backup_Master_Combined.pst"
 parsers_pool: Dict[str, PSTParser] = {}
 
 
+def get_pst_search_dirs() -> List[str]:
+    """Return deduplicated list of configured PST search directories."""
+    raw_paths = os.environ.get("PST_SEARCH_PATHS", "")
+    env_dirs = [p.strip() for p in raw_paths.split(",") if p.strip()]
+    candidates = env_dirs + [PST_STORAGE_DIR, "/root", BASE_DIR, "/root/nokia"]
+    dirs: List[str] = []
+    seen = set()
+    for d in candidates:
+        real_d = os.path.realpath(d)
+        if real_d not in seen:
+            seen.add(real_d)
+            dirs.append(real_d)
+    return dirs
+
+
+def _safe_header_filename(filename: Optional[str], fallback: str = "attachment") -> str:
+    """Sanitize filename for safe use inside Content-Disposition headers."""
+    clean = os.path.basename(filename or "").replace('"', "").replace("\r", "").replace("\n", "").strip()
+    return clean or fallback
+
+
+def _is_allowed_pst_path(pst_path: str) -> bool:
+    """Validate that a PST path is the combined alias or resides inside an allowed directory."""
+    if pst_path == COMBINED_ALIAS:
+        return True
+    real_p = os.path.realpath(pst_path)
+    if not real_p.lower().endswith((".pst", ".ost")):
+        return False
+    for allowed_dir in get_pst_search_dirs():
+        try:
+            if os.path.commonpath([real_p, allowed_dir]) == allowed_dir:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def find_physical_default_pst() -> Optional[str]:
     """Find the default physical .pst file on disk."""
-    search_dirs = [PST_STORAGE_DIR, "/root", BASE_DIR, "/root/nokia"]
     found_files = []
     seen = set()
 
-    for sdir in search_dirs:
+    for sdir in get_pst_search_dirs():
         if os.path.exists(sdir):
             for ext in ("*.pst", "*.PST", "*.ost", "*.OST"):
                 for p in glob.glob(os.path.join(sdir, ext)):
                     real_p = os.path.realpath(p)
-                    if real_p not in seen and os.path.isfile(real_p) and not "Combined" in real_p:
+                    if real_p not in seen and os.path.isfile(real_p) and "Combined" not in real_p:
                         seen.add(real_p)
                         try:
                             found_files.append((real_p, os.path.getsize(real_p)))
@@ -70,17 +109,19 @@ def find_physical_default_pst() -> Optional[str]:
 def find_default_pst() -> Optional[str]:
     """Find the default .pst file, prioritizing the combined master archive if generated."""
     if os.path.exists(DB_PATH):
+        conn = None
         try:
-            import sqlite3
             conn = sqlite3.connect(DB_PATH, timeout=2.0)
             cur = conn.cursor()
             cur.execute("SELECT COUNT(*) FROM messages WHERE pst_path = ?;", (COMBINED_ALIAS,))
             c = cur.fetchone()[0]
-            conn.close()
             if c > 0:
                 return COMBINED_ALIAS
         except Exception:
             pass
+        finally:
+            if conn:
+                conn.close()
 
     return find_physical_default_pst()
 
@@ -121,7 +162,7 @@ def resolve_source_target(folder_path: str, msg_index: int) -> Tuple[Optional[PS
 
     if active_pst_path and ("Combined" in active_pst_path or not os.path.exists(active_pst_path)):
         if msg_index >= 36807:
-            import sqlite3
+            conn = None
             try:
                 conn = sqlite3.connect(DB_PATH, timeout=5.0)
                 conn.row_factory = sqlite3.Row
@@ -133,13 +174,15 @@ def resolve_source_target(folder_path: str, msg_index: int) -> Tuple[Optional[PS
                     LIMIT 1;
                 """, (msg_index, active_pst_path))
                 row = cur.fetchone()
-                conn.close()
                 if row and os.path.exists(row["pst_path"]):
                     src_parser = get_parser_for_path(row["pst_path"])
                     if src_parser:
                         return src_parser, row["folder_path"], row["msg_index"]
             except Exception as e:
                 logger.debug(f"Error resolving source signature: {e}")
+            finally:
+                if conn:
+                    conn.close()
 
             if os.path.exists(HISTORICAL_PHYSICAL_PST):
                 src_parser = get_parser_for_path(HISTORICAL_PHYSICAL_PST)
@@ -241,12 +284,11 @@ class ReadToggleRequest(BaseModel):
 
 @app.get("/api/psts")
 def list_psts():
-    """List available PST files in /root/ and app directories."""
+    """List available PST files in configured search directories."""
     pst_files = []
     seen = set()
-    search_dirs = [PST_STORAGE_DIR, "/root", BASE_DIR, "/root/nokia"]
 
-    for sdir in search_dirs:
+    for sdir in get_pst_search_dirs():
         if os.path.exists(sdir):
             for ext in ("*.pst", "*.PST", "*.ost", "*.OST"):
                 for fpath in glob.glob(os.path.join(sdir, ext)):
@@ -268,15 +310,14 @@ def list_psts():
     pst_files.sort(key=lambda x: x["size_bytes"], reverse=True)
 
     # Add combined master archive if present in database
+    conn = None
     try:
-        import sqlite3
         conn = sqlite3.connect(DB_PATH, timeout=2.0)
         cur = conn.cursor()
         cur.execute("SELECT COUNT(*) FROM messages WHERE pst_path = ?;", (COMBINED_ALIAS,))
         comb_count = cur.fetchone()[0]
-        conn.close()
         if comb_count > 0:
-            total_src_size = sum(x["size_bytes"] for x in pst_files if not "Combined" in x["path"])
+            total_src_size = sum(x["size_bytes"] for x in pst_files if "Combined" not in x["path"])
             pst_files.insert(0, {
                 "path": COMBINED_ALIAS,
                 "filename": f"Combined Master Archive (All Mailboxes - {comb_count:,} items)",
@@ -287,6 +328,9 @@ def list_psts():
             })
     except Exception as e:
         logger.debug(f"Error checking combined records: {e}")
+    finally:
+        if conn:
+            conn.close()
 
     return {
         "psts": pst_files,
@@ -298,6 +342,8 @@ def list_psts():
 @app.post("/api/psts/select")
 def select_pst(req: PSTSelectRequest):
     """Switch active PST file."""
+    if not _is_allowed_pst_path(req.pst_path):
+        raise HTTPException(status_code=403, detail="PST path is not in an allowed storage directory")
     if req.pst_path != COMBINED_ALIAS and not os.path.exists(req.pst_path):
         raise HTTPException(status_code=404, detail="PST file not found")
 
@@ -315,11 +361,18 @@ def select_pst(req: PSTSelectRequest):
 
 @app.post("/api/psts/upload")
 async def upload_pst(file: UploadFile = File(...)):
-    """Upload a new .pst file directly into /root/ storage directory."""
-    if not file.filename.lower().endswith((".pst", ".ost")):
-        raise HTTPException(status_code=400, detail="Only .pst and .ost files are supported")
+    """Upload a new .pst file directly into storage directory."""
+    raw_name = file.filename or ""
+    safe_name = os.path.basename(raw_name.replace("\\", "/")).strip()
+    if not safe_name or safe_name.startswith(".") or not safe_name.lower().endswith((".pst", ".ost")):
+        raise HTTPException(status_code=400, detail="Only valid .pst and .ost filenames are supported")
 
-    dest_path = os.path.join(PST_STORAGE_DIR, file.filename)
+    os.makedirs(PST_STORAGE_DIR, exist_ok=True)
+    dest_path = os.path.realpath(os.path.join(PST_STORAGE_DIR, safe_name))
+    storage_real = os.path.realpath(PST_STORAGE_DIR)
+    if os.path.commonpath([dest_path, storage_real]) != storage_real:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+
     try:
         with open(dest_path, "wb") as f:
             while chunk := await file.read(1024 * 1024 * 10):  # 10MB chunks
@@ -329,7 +382,7 @@ async def upload_pst(file: UploadFile = File(...)):
         return {
             "success": True,
             "path": dest_path,
-            "filename": file.filename,
+            "filename": safe_name,
             "size_bytes": os.path.getsize(dest_path)
         }
     except Exception as e:
@@ -374,6 +427,14 @@ def get_folders():
     if not active_pst_path:
         raise HTTPException(status_code=400, detail="No active PST file")
 
+    if indexer and (active_pst_path == COMBINED_ALIAS or "Combined" in active_pst_path or indexer.is_pst_indexed(active_pst_path)):
+        try:
+            db_tree = indexer.get_folder_tree(active_pst_path)
+            if db_tree:
+                return {"tree": db_tree}
+        except Exception as e:
+            logger.warning(f"Error getting folder tree from SQLite index: {e}")
+
     if parser:
         try:
             tree = parser.get_folder_tree()
@@ -396,9 +457,9 @@ def get_messages(
     folder_path: str = Query(..., description="Path to folder in PST"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
-    sort_by: str = Query("timestamp", regex="^(timestamp|subject|sender_name|size)$"),
-    sort_dir: str = Query("desc", regex="^(asc|desc|ASC|DESC)$"),
-    filter_type: str = Query("all", regex="^(all|unread|flagged|has_attachments)$"),
+    sort_by: str = Query("timestamp", pattern="^(timestamp|subject|sender_name|size)$"),
+    sort_dir: str = Query("desc", pattern="^(asc|desc|ASC|DESC)$"),
+    filter_type: str = Query("all", pattern="^(all|unread|flagged|has_attachments)$"),
     search_query: Optional[str] = Query(None)
 ):
     """Get paginated list of messages in a folder."""
@@ -420,7 +481,7 @@ def get_messages(
                 offset=offset,
                 limit=page_size
             )
-            if total > 0 or search_query or filter_type != "all":
+            if total > 0 or search_query or filter_type != "all" or indexer.is_pst_indexed(active_pst_path):
                 return {
                     "messages": messages,
                     "total": total,
@@ -469,7 +530,12 @@ def get_message_detail(
     if not target_parser:
         raise HTTPException(status_code=400, detail="No active PST parser")
 
-    detail = target_parser.get_message_detail(target_folder, target_idx)
+    detail = target_parser.get_message_detail(
+        target_folder,
+        target_idx,
+        public_folder_path=folder_path,
+        public_msg_index=msg_index,
+    )
     if not detail:
         raise HTTPException(status_code=404, detail="Message not found")
 
@@ -517,10 +583,11 @@ def get_attachment(
         raise HTTPException(status_code=404, detail="Attachment not found")
 
     disposition = "inline" if inline else "attachment"
+    safe_filename = _safe_header_filename(filename)
     return Response(
         content=data,
         media_type=mime,
-        headers={"Content-Disposition": f'{disposition}; filename="{filename}"'}
+        headers={"Content-Disposition": f'{disposition}; filename="{safe_filename}"'}
     )
 
 
@@ -539,6 +606,7 @@ def render_attachment_pdf(
     if data is None or not data:
         raise HTTPException(status_code=404, detail="Attachment not found")
 
+    safe_filename = _safe_header_filename(filename, "document")
     content_hash = hashlib.sha256(data).hexdigest()[:24]
     cached_pdf = os.path.join(PREVIEW_CACHE_DIR, f"{content_hash}.pdf")
 
@@ -546,61 +614,63 @@ def render_attachment_pdf(
         return FileResponse(
             cached_pdf,
             media_type="application/pdf",
-            headers={"Content-Disposition": f'inline; filename="{filename}.pdf"', "X-Preview-Cached": "1"}
+            headers={"Content-Disposition": f'inline; filename="{safe_filename}.pdf"', "X-Preview-Cached": "1"}
         )
 
-    ext = os.path.splitext(filename)[1].lower() if filename else ".docx"
-    if not ext:
+    raw_ext = os.path.splitext(safe_filename)[1].lower() if safe_filename else ".docx"
+    ext = re.sub(r"[^a-z0-9.]", "", raw_ext)
+    if not ext or ext == ".":
         ext = ".docx"
 
     if ext == ".pdf":
         return Response(
             content=data,
             media_type="application/pdf",
-            headers={"Content-Disposition": f'inline; filename="{filename}"'}
+            headers={"Content-Disposition": f'inline; filename="{safe_filename}"'}
         )
 
-    temp_src = os.path.join(PREVIEW_CACHE_DIR, f"temp_{content_hash}{ext}")
     try:
-        with open(temp_src, "wb") as f:
-            f.write(data)
+        with tempfile.TemporaryDirectory(prefix="libo_", dir=PREVIEW_CACHE_DIR) as work_dir:
+            temp_src = os.path.join(work_dir, f"src_{content_hash}{ext}")
+            libo_profile = os.path.join(work_dir, "profile")
+            with open(temp_src, "wb") as f:
+                f.write(data)
 
-        cmd = [
-            "libreoffice",
-            "-env:UserInstallation=file:///tmp/libo_user",
-            "--headless",
-            "--invisible",
-            "--nologo",
-            "--nodefault",
-            "--nofirststartwizard",
-            "--convert-to", "pdf",
-            "--outdir", PREVIEW_CACHE_DIR,
-            temp_src
-        ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
-        generated_pdf = os.path.join(PREVIEW_CACHE_DIR, f"temp_{content_hash}.pdf")
+            cmd = [
+                "libreoffice",
+                f"-env:UserInstallation=file://{libo_profile}",
+                "--headless",
+                "--invisible",
+                "--nologo",
+                "--nodefault",
+                "--nofirststartwizard",
+                "--convert-to", "pdf",
+                "--outdir", work_dir,
+                temp_src
+            ]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+            generated_pdf = os.path.join(work_dir, f"src_{content_hash}.pdf")
 
-        if os.path.exists(generated_pdf) and os.path.getsize(generated_pdf) > 0:
-            os.rename(generated_pdf, cached_pdf)
-            return FileResponse(
-                cached_pdf,
-                media_type="application/pdf",
-                headers={"Content-Disposition": f'inline; filename="{filename}.pdf"'}
-            )
-        else:
-            logger.warning(f"LibreOffice conversion failed: {res.stderr.decode('utf-8', errors='ignore')}")
-            raise HTTPException(status_code=500, detail="Failed to convert document to PDF")
+            if os.path.exists(generated_pdf) and os.path.getsize(generated_pdf) > 0:
+                tmp_target = os.path.join(PREVIEW_CACHE_DIR, f"{content_hash}.{os.getpid()}.{id(data)}.pdf.tmp")
+                with open(generated_pdf, "rb") as src_f, open(tmp_target, "wb") as dst_f:
+                    dst_f.write(src_f.read())
+                os.replace(tmp_target, cached_pdf)
+                return FileResponse(
+                    cached_pdf,
+                    media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{safe_filename}.pdf"'}
+                )
+            else:
+                logger.warning(f"LibreOffice conversion failed: {res.stderr.decode('utf-8', errors='ignore')}")
+                raise HTTPException(status_code=500, detail="Failed to convert document to PDF")
     except subprocess.TimeoutExpired:
         raise HTTPException(status_code=504, detail="Document rendering timed out")
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error converting document {filename}: {e}")
         raise HTTPException(status_code=500, detail=f"Rendering error: {str(e)}")
-    finally:
-        if os.path.exists(temp_src):
-            try:
-                os.remove(temp_src)
-            except Exception:
-                pass
 
 
 @app.get("/api/attachments/zip")
@@ -713,6 +783,28 @@ def toggle_read(req: ReadToggleRequest):
     return {"success": True, "is_read": req.is_read}
 
 
+def _resolve_special_folder(folder_type: str, default_path: str) -> str:
+    """Resolve special folder path (e.g., calendar, contacts) dynamically from index or parser tree."""
+    if indexer and active_pst_path:
+        try:
+            found = indexer.find_folder_by_type(active_pst_path, folder_type, "")
+            if found:
+                return found
+        except Exception:
+            pass
+    if parser:
+        try:
+            stack = list(parser.get_folder_tree())
+            while stack:
+                node = stack.pop(0)
+                if node.get("type") == folder_type and node.get("message_count", 0) > 0:
+                    return node["path"]
+                stack.extend(node.get("children") or [])
+        except Exception:
+            pass
+    return default_path
+
+
 @app.get("/api/calendar")
 def get_calendar_events(
     page: int = Query(1, ge=1),
@@ -723,7 +815,7 @@ def get_calendar_events(
     if not parser or not active_pst_path:
         raise HTTPException(status_code=400, detail="No active PST file")
 
-    cal_folder_path = "Top of Outlook data file/Calendar"
+    cal_folder_path = _resolve_special_folder("calendar", "Top of Outlook data file/Calendar")
     events = []
     total = 0
 
@@ -735,7 +827,7 @@ def get_calendar_events(
             offset=(page - 1) * page_size,
             limit=page_size
         )
-        if total > 0:
+        if total > 0 or search or indexer.is_pst_indexed(active_pst_path):
             for m in messages:
                 events.append({
                     "msg_index": m["msg_index"],
@@ -790,7 +882,7 @@ def get_contacts(
     if not parser or not active_pst_path:
         raise HTTPException(status_code=400, detail="No active PST file")
 
-    contacts_path = "Top of Outlook data file/Contacts"
+    contacts_path = _resolve_special_folder("contacts", "Top of Outlook data file/Contacts")
     contacts_list = []
     total = 0
 
@@ -802,7 +894,7 @@ def get_contacts(
             offset=(page - 1) * page_size,
             limit=page_size
         )
-        if total > 0:
+        if total > 0 or search or indexer.is_pst_indexed(active_pst_path):
             for m in messages:
                 contacts_list.append({
                     "msg_index": m["msg_index"],

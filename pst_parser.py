@@ -3,10 +3,12 @@ pst_parser.py - Safe, high-performance PST extractor for Outlook PST files.
 Uses pypff, compressed_rtf, striprtf, and standard Python email libraries.
 """
 
+import io
 import os
 import re
 import html
 import email
+import zipfile
 import urllib.parse
 from email import policy
 from email.message import EmailMessage
@@ -415,9 +417,17 @@ class PSTParser:
             "is_flagged": False
         }
 
-    def get_message_detail(self, folder_path: str, msg_index: int) -> Optional[Dict[str, Any]]:
+    def get_message_detail(
+        self,
+        folder_path: str,
+        msg_index: int,
+        public_folder_path: Optional[str] = None,
+        public_msg_index: Optional[int] = None,
+    ) -> Optional[Dict[str, Any]]:
         """Extract complete details of a message, including HTML/plain body, recipients, and attachments."""
         self._ensure_open()
+        url_folder = public_folder_path if public_folder_path is not None else folder_path
+        url_msg_index = public_msg_index if public_msg_index is not None else msg_index
         with self.lock:
             folder = self.get_folder_by_path(folder_path)
             if not folder:
@@ -523,7 +533,7 @@ class PSTParser:
             for a in range(num_attach):
                 try:
                     att = msg.get_attachment(a)
-                    att_info = self._get_attachment_info(att, folder_path, msg_index, a)
+                    att_info = self._get_attachment_info(att, url_folder, url_msg_index, a)
                     attachments.append(att_info)
                 except Exception as e:
                     logger.debug(f"Error extracting attachment {a}: {e}")
@@ -533,7 +543,7 @@ class PSTParser:
 
             # Rewrite cid: references to attachment endpoints
             if body_html and attachments:
-                body_html = self._rewrite_inline_cids(body_html, attachments, folder_path, msg_index)
+                body_html = self._rewrite_inline_cids(body_html, attachments, url_folder, url_msg_index)
 
             appointment_data = self._extract_appointment_info(msg, record_props)
             contact_data = self._extract_contact_info(msg, record_props)
@@ -589,7 +599,11 @@ class PSTParser:
             return self._email_directory_cache[name_clean]
 
         import sqlite3
-        db_path = "/root/nokia/pst_index.db"
+        db_path = os.environ.get("PST_DB_PATH", "/root/pst_index.db")
+        if not os.path.exists(db_path):
+            local_db = os.path.join(os.path.dirname(self.pst_path), "pst_index.db")
+            if os.path.exists(local_db):
+                db_path = local_db
         if os.path.exists(db_path):
             try:
                 conn = sqlite3.connect(db_path, timeout=5.0)
@@ -790,11 +804,12 @@ class PSTParser:
         if not html_content or "cid:" not in html_content:
             return html_content
 
+        encoded_folder = urllib.parse.quote(folder_path, safe="")
         for att in attachments:
             cid = att.get("cid")
             fname = att.get("filename")
             att_idx = att.get("att_index")
-            url = f"/api/attachment?folder_path={folder_path}&msg_index={msg_index}&att_index={att_idx}&inline=1"
+            url = f"/api/attachment?folder_path={encoded_folder}&msg_index={msg_index}&att_index={att_idx}&inline=1"
 
             if cid:
                 clean_cid = cid.strip("<>")
@@ -863,6 +878,49 @@ class PSTParser:
                     logger.debug(f"Error attaching {att_info['filename']} to EML: {e}")
 
             return eml.as_bytes()
+
+    def get_all_attachments_zip(self, folder_path: str, msg_index: int) -> Optional[bytes]:
+        """Bundle all attachments of a message into an in-memory .zip archive."""
+        self._ensure_open()
+        with self.lock:
+            folder = self.get_folder_by_path(folder_path)
+            if not folder:
+                return None
+
+            try:
+                msg = folder.get_sub_message(msg_index)
+                num_attach = msg.get_number_of_attachments() or 0
+            except Exception as e:
+                logger.warning(f"Error inspecting attachments for zip in {folder_path}[{msg_index}]: {e}")
+                return None
+
+            if num_attach <= 0:
+                return None
+
+            buf = io.BytesIO()
+            used_names = set()
+            written = 0
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                for a in range(num_attach):
+                    try:
+                        att = msg.get_attachment(a)
+                        att_info = self._get_attachment_info(att, folder_path, msg_index, a)
+                        size = att_info["size"]
+                        data = att.read_buffer(size) if size > 0 else b""
+                        fname = os.path.basename(att_info["filename"]) or f"attachment_{a + 1}"
+                        base, ext = os.path.splitext(fname)
+                        candidate = fname
+                        counter = 1
+                        while candidate in used_names:
+                            candidate = f"{base}_{counter}{ext}"
+                            counter += 1
+                        used_names.add(candidate)
+                        zf.writestr(candidate, data or b"")
+                        written += 1
+                    except Exception as e:
+                        logger.warning(f"Error zipping attachment {a} of {folder_path}[{msg_index}]: {e}")
+
+            return buf.getvalue() if written > 0 else None
 
     def _extract_appointment_info(self, msg, record_props: Dict[int, Any]) -> Optional[Dict[str, Any]]:
         """Extract appointment/meeting fields from calendar messages."""

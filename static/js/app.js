@@ -197,7 +197,7 @@ const App = {
 
           if (footerStats) {
             const formattedSize = this.formatBytes(data.stats.file_size);
-            footerStats.textContent = `${formattedSize} &bull; ${data.stats.indexed_messages.toLocaleString()} msgs`;
+            footerStats.textContent = `${formattedSize} • ${data.stats.indexed_messages.toLocaleString()} msgs`;
           }
 
           if (prog && prog.is_indexing) {
@@ -427,22 +427,26 @@ const App = {
         row.innerHTML = `
           <div>
             <div style="font-weight: 600; color: var(--reading-text); font-size: 14px;">${this.escapeHtml(pst.filename)}</div>
-            <div style="font-size: 12px; color: var(--reading-meta-label); margin-top: 2px;">Size: ${pst.formatted_size} &bull; ${pst.path}</div>
+            <div style="font-size: 12px; color: var(--reading-meta-label); margin-top: 2px;">Size: ${this.escapeHtml(pst.formatted_size)} &bull; ${this.escapeHtml(pst.path)}</div>
           </div>
-          <div>
-            ${pst.is_active ? `
-              <span style="font-size: 12px; font-weight: 600; color: var(--accent-blue);">Active File</span>
-            ` : `
-              <button class="btn-primary" style="font-size: 12px; padding: 4px 12px;" onclick="App.selectPSTFile('${this.escapeHtml(pst.path)}')">
-                Open PST
-              </button>
-            `}
-          </div>
+          <div class="pst-action-slot"></div>
         `;
+        const slot = row.querySelector(".pst-action-slot");
+        if (pst.is_active) {
+          slot.innerHTML = `<span style="font-size: 12px; font-weight: 600; color: var(--accent-blue);">Active File</span>`;
+        } else {
+          const openBtn = document.createElement("button");
+          openBtn.className = "btn-primary";
+          openBtn.style.fontSize = "12px";
+          openBtn.style.padding = "4px 12px";
+          openBtn.textContent = "Open PST";
+          openBtn.addEventListener("click", () => this.selectPSTFile(pst.path));
+          slot.appendChild(openBtn);
+        }
         listContainer.appendChild(row);
       });
     } catch (e) {
-      listContainer.innerHTML = `<div style="color: #d13438; padding: 20px;">Error: ${e.message}</div>`;
+      listContainer.innerHTML = `<div style="color: #d13438; padding: 20px;">Error: ${this.escapeHtml(e.message)}</div>`;
     }
   },
 
@@ -451,6 +455,7 @@ const App = {
       this.showToast("Opening PST file...");
       await API.selectPST(pstPath);
       document.getElementById("pst-selector-modal").style.display = "none";
+      MailView.resetState();
       await this.checkStatusAndLoad();
       this.showToast("PST opened successfully!");
     } catch (e) {
@@ -474,6 +479,7 @@ const App = {
 
       this.showToast("PST uploaded and initialized!");
       document.getElementById("pst-selector-modal").style.display = "none";
+      MailView.resetState();
       await this.checkStatusAndLoad();
     } catch (e) {
       alert("Upload failed: " + e.message);
@@ -547,7 +553,12 @@ const App = {
 
   escapeHtml(str) {
     if (!str) return "";
-    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
   }
 };
 

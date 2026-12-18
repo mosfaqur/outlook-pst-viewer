@@ -8,6 +8,7 @@ const CalendarView = {
   pageSize: 50,
   totalPages: 1,
   searchQuery: "",
+  eventsBound: false,
 
   async init() {
     this.bindEvents();
@@ -15,6 +16,8 @@ const CalendarView = {
   },
 
   bindEvents() {
+    if (this.eventsBound) return;
+    this.eventsBound = true;
     const searchInput = document.getElementById("calendar-search-input");
     if (searchInput) {
       let debounceTimer = null;
@@ -51,12 +54,14 @@ const CalendarView = {
       }
 
       this.renderEvents();
+      const scrollParent = container.closest(".view-content-body");
+      if (scrollParent) scrollParent.scrollTop = 0;
     } catch (err) {
       console.error("Error loading calendar events:", err);
       container.innerHTML = `
         <div class="state-container">
           <div class="state-title" style="color: #d13438;">Error loading calendar</div>
-          <div class="state-subtitle">${err.message}</div>
+          <div class="state-subtitle">${this.escapeHtml(err.message)}</div>
         </div>
       `;
     }
@@ -123,13 +128,16 @@ const CalendarView = {
           </div>
           ${evt.snippet ? `<div style="font-size: 13px; color: var(--mail-snippet-text); margin-top: 6px; line-height: 1.4;">${this.escapeHtml(evt.snippet)}</div>` : ''}
           <div style="margin-top: 10px;">
-            <button class="btn-secondary" style="font-size: 11px; padding: 3px 8px;" onclick="CalendarView.openEventDetail('${evt.folder_path}', ${evt.msg_index})">
+            <button class="btn-secondary open-event-btn" style="font-size: 11px; padding: 3px 8px;">
               View Meeting Details &rarr;
             </button>
           </div>
         </div>
       `;
 
+      card.querySelector(".open-event-btn")?.addEventListener("click", () => {
+        this.openEventDetail(evt.folder_path, evt.msg_index);
+      });
       container.appendChild(card);
     });
 
@@ -167,14 +175,16 @@ const CalendarView = {
   },
 
   async openEventDetail(folderPath, msgIndex) {
-    App.switchView("mail");
-    await MailView.selectFolder(folderPath);
-    const detail = await API.getMessageDetail(folderPath, msgIndex);
-    MailView.renderReadingPane(detail);
+    await MailView.openSpecificMessage(folderPath, msgIndex);
   },
 
   escapeHtml(str) {
     if (!str) return "";
-    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
   }
 };

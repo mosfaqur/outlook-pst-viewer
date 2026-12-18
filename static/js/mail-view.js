@@ -72,8 +72,29 @@ const MailView = {
 
   isGlobalSearch: false,
   previousFolderBeforeSearch: null,
+  _detailRequestSeq: 0,
 
-  async selectFolder(folderPath, folderName) {
+  resetState() {
+    this.isGlobalSearch = false;
+    this.searchQuery = "";
+    this.previousFolderBeforeSearch = null;
+    this.currentFolder = null;
+    this.currentPage = 1;
+    this.filterType = "all";
+    this.messages = [];
+    this.selectedMessage = null;
+    this.selectedMessageDetail = null;
+    this.selectedMsgIndex = null;
+    this.selectedMsgDom = null;
+    const searchInput = document.getElementById("global-search-input");
+    if (searchInput) searchInput.value = "";
+    document.querySelectorAll(".filter-tab-btn").forEach(b => {
+      b.classList.toggle("active", (b.dataset.filter || "all") === "all");
+    });
+    this.clearReadingPane();
+  },
+
+  async selectFolder(folderPath, folderName = null, autoSelectFirst = true) {
     this.isGlobalSearch = false;
     this.searchQuery = "";
     const searchInput = document.getElementById("global-search-input");
@@ -82,6 +103,7 @@ const MailView = {
     this.currentFolder = folderPath;
     this.currentPage = 1;
     this.selectedMessage = null;
+    this.selectedMessageDetail = null;
     this.selectedMsgIndex = null;
 
     // Update folder title
@@ -89,10 +111,38 @@ const MailView = {
     if (titleEl) titleEl.textContent = folderName || folderPath.split("/").pop();
 
     this.clearReadingPane();
-    await this.loadMessages();
+    await this.loadMessages(autoSelectFirst);
   },
 
-  async searchGlobal(query) {
+  async openSpecificMessage(folderPath, msgIndex) {
+    App.switchView("mail");
+    await this.selectFolder(folderPath, folderPath.split("/").pop(), false);
+    this._detailRequestSeq++;
+    const reqId = this._detailRequestSeq;
+    this.renderReadingPaneLoading();
+    try {
+      const detail = await API.getMessageDetail(folderPath, msgIndex);
+      if (reqId !== this._detailRequestSeq) return;
+      this.selectedMessage = detail;
+      this.selectedMessageDetail = detail;
+      const idxInList = this.messages.findIndex(m => m.msg_index === msgIndex && m.folder_path === folderPath);
+      this.selectedMsgIndex = idxInList >= 0 ? idxInList : null;
+      if (this.selectedMsgIndex !== null) {
+        const found = document.querySelector(`.mail-item[data-idx="${this.selectedMsgIndex}"]`);
+        if (found) {
+          document.querySelectorAll(".mail-item").forEach(el => el.classList.remove("selected"));
+          found.classList.add("selected");
+          this.selectedMsgDom = found;
+        }
+      }
+      this.renderReadingPane(detail);
+    } catch (err) {
+      if (reqId !== this._detailRequestSeq) return;
+      this.renderReadingPaneError(err.message);
+    }
+  },
+
+  async searchGlobal(query, resetPage = true) {
     if (!query || !query.trim()) {
       this.clearSearch();
       return;
@@ -103,7 +153,9 @@ const MailView = {
     }
     this.isGlobalSearch = true;
     this.searchQuery = query.trim();
-    this.currentPage = 1;
+    if (resetPage) {
+      this.currentPage = 1;
+    }
     this.selectedMessage = null;
     this.selectedMsgIndex = null;
 
@@ -144,6 +196,7 @@ const MailView = {
       }
 
       this.renderMessageList();
+      listContainer.scrollTop = 0;
 
       if (this.messages.length > 0 && window.innerWidth > 768) {
         this.selectMessage(this.messages[0], 0);
@@ -155,8 +208,8 @@ const MailView = {
       listContainer.innerHTML = `
         <div class="state-container">
           <div class="state-title" style="color: #d13438;">Search Failed</div>
-          <div class="state-subtitle">${err.message || "Unknown error"}</div>
-          <button class="btn-secondary" style="margin-top: 12px;" onclick="MailView.searchGlobal('${query.replace(/'/g, "\\'")}')">Retry</button>
+          <div class="state-subtitle">${this.escapeHtml(err.message || "Unknown error")}</div>
+          <button class="btn-secondary" style="margin-top: 12px;" onclick="MailView.searchGlobal(MailView.searchQuery, false)">Retry</button>
         </div>
       `;
     }
@@ -172,9 +225,9 @@ const MailView = {
     this.selectFolder(targetFolder, targetFolder.split("/").pop());
   },
 
-  async loadMessages() {
+  async loadMessages(autoSelectFirst = true) {
     if (this.isGlobalSearch && this.searchQuery) {
-      await this.searchGlobal(this.searchQuery);
+      await this.searchGlobal(this.searchQuery, false);
       return;
     }
 
@@ -211,9 +264,10 @@ const MailView = {
       }
 
       this.renderMessageList();
+      listContainer.scrollTop = 0;
 
       // If we have messages and none selected, automatically select first message
-      if (this.messages.length > 0 && window.innerWidth > 768) {
+      if (autoSelectFirst && this.messages.length > 0 && window.innerWidth > 768) {
         this.selectMessage(this.messages[0], 0);
       }
     } catch (err) {
@@ -221,7 +275,7 @@ const MailView = {
       listContainer.innerHTML = `
         <div class="state-container">
           <div class="state-title" style="color: #d13438;">Failed to load messages</div>
-          <div class="state-subtitle">${err.message || "Unknown error"}</div>
+          <div class="state-subtitle">${this.escapeHtml(err.message || "Unknown error")}</div>
           <button class="btn-secondary" style="margin-top: 12px;" onclick="MailView.loadMessages()">Retry</button>
         </div>
       `;
@@ -354,6 +408,7 @@ const MailView = {
   async selectMessage(msg, idx, domEl = null) {
     this.selectedMsgIndex = idx;
     this.selectedMessage = msg;
+    const reqId = ++this._detailRequestSeq;
 
     // Highlight selected item
     document.querySelectorAll(".mail-item").forEach(el => el.classList.remove("selected"));
@@ -380,9 +435,11 @@ const MailView = {
 
     try {
       const detail = await API.getMessageDetail(msg.folder_path, msg.msg_index);
+      if (reqId !== this._detailRequestSeq) return;
       this.selectedMessageDetail = detail;
       this.renderReadingPane(detail);
     } catch (err) {
+      if (reqId !== this._detailRequestSeq) return;
       console.error("Error loading message detail:", err);
       this.renderReadingPaneError(err.message);
     }
@@ -407,7 +464,7 @@ const MailView = {
     pane.innerHTML = `
       <div class="state-container" style="height: 400px;">
         <div class="state-title" style="color: #d13438;">Error loading message</div>
-        <div class="state-subtitle">${errMsg || "Failed to parse message from PST."}</div>
+        <div class="state-subtitle">${this.escapeHtml(errMsg || "Failed to parse message from PST.")}</div>
       </div>
     `;
   },
@@ -787,6 +844,27 @@ const MailView = {
     modal.style.display = "flex";
   },
 
+  sanitizeHtmlForPrint(rawHtml) {
+    if (!rawHtml) return "";
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(rawHtml, "text/html");
+      doc.querySelectorAll("script, iframe, object, embed, form, meta[http-equiv]").forEach(el => el.remove());
+      doc.querySelectorAll("*").forEach(el => {
+        for (const attr of Array.from(el.attributes)) {
+          const name = attr.name.toLowerCase();
+          const val = (attr.value || "").trim().toLowerCase();
+          if (name.startsWith("on") || ((name === "href" || name === "src" || name === "xlink:href") && (val.startsWith("javascript:") || val.startsWith("vbscript:") || val.startsWith("data:text/html")))) {
+            el.removeAttribute(attr.name);
+          }
+        }
+      });
+      return doc.body ? doc.body.innerHTML : "";
+    } catch (e) {
+      return this.escapeHtml(rawHtml);
+    }
+  },
+
   printMessage() {
     if (!this.selectedMessageDetail) {
       App.showToast("Please select an email to print.");
@@ -799,17 +877,20 @@ const MailView = {
       ? `${detail.sender_name || ''} <${detail.sender_email}>` 
       : (detail.sender_name || 'Unknown');
 
-    let toStr = detail.to_display || "";
-    let ccStr = detail.cc_display || "";
+    let toStr = this.escapeHtml(detail.to_display || "");
+    let ccStr = this.escapeHtml(detail.cc_display || "");
 
     if (detail.recipients && detail.recipients.length > 0) {
       const toList = detail.recipients.filter(r => r.type === "to");
       const ccList = detail.recipients.filter(r => r.type === "cc");
+      const formatRecip = (r) => r.email
+        ? `${this.escapeHtml(r.name || '')} &lt;${this.escapeHtml(r.email)}&gt;`
+        : this.escapeHtml(r.name || '');
       if (toList.length > 0) {
-        toStr = toList.map(r => r.email ? `${r.name || ''} &lt;${r.email}&gt;` : (r.name || r.email)).join("; ");
+        toStr = toList.map(formatRecip).join("; ");
       }
       if (ccList.length > 0) {
-        ccStr = ccList.map(r => r.email ? `${r.name || ''} &lt;${r.email}&gt;` : (r.name || r.email)).join("; ");
+        ccStr = ccList.map(formatRecip).join("; ");
       }
     }
 
@@ -818,7 +899,9 @@ const MailView = {
       attachmentsStr = detail.attachments.map(a => `${a.filename} (${a.formatted_size})`).join(", ");
     }
 
-    const emailBodyHtml = detail.body_html || `<pre style="font-family: inherit; white-space: pre-wrap;">${this.escapeHtml(detail.body_text || '')}</pre>`;
+    const emailBodyHtml = detail.body_html
+      ? this.sanitizeHtmlForPrint(detail.body_html)
+      : `<pre style="font-family: inherit; white-space: pre-wrap;">${this.escapeHtml(detail.body_text || '')}</pre>`;
 
     const printHtml = `
       <!DOCTYPE html>
@@ -940,9 +1023,10 @@ const MailView = {
     let printFrame = document.getElementById("print-document-iframe");
     if (printFrame) printFrame.remove();
 
-    // Create new hidden iframe without restrictive sandbox for clean printing
+    // Create new hidden sandboxed iframe (scripts blocked, same-origin + modals allowed for print)
     printFrame = document.createElement("iframe");
     printFrame.id = "print-document-iframe";
+    printFrame.setAttribute("sandbox", "allow-same-origin allow-modals");
     printFrame.style.position = "fixed";
     printFrame.style.right = "0";
     printFrame.style.bottom = "0";
@@ -1040,6 +1124,13 @@ const MailView = {
     msg.is_flagged = newState;
 
     this.renderMessageList();
+    if (this.selectedMsgIndex !== null) {
+      const found = document.querySelector(`.mail-item[data-idx="${this.selectedMsgIndex}"]`);
+      if (found) {
+        found.classList.add("selected");
+        this.selectedMsgDom = found;
+      }
+    }
     try {
       await API.toggleFlag(msg.folder_path, msg.msg_index, newState);
     } catch (e) {

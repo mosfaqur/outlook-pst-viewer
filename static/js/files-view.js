@@ -9,6 +9,7 @@ const FilesView = {
   totalPages: 1,
   searchQuery: "",
   fileTypeFilter: "",
+  eventsBound: false,
 
   async init() {
     this.bindEvents();
@@ -16,6 +17,8 @@ const FilesView = {
   },
 
   bindEvents() {
+    if (this.eventsBound) return;
+    this.eventsBound = true;
     const searchInput = document.getElementById("files-search-input");
     if (searchInput) {
       let debounceTimer = null;
@@ -69,12 +72,14 @@ const FilesView = {
       }
 
       this.renderFiles();
+      const scrollParent = tableBody.closest(".view-content-body");
+      if (scrollParent) scrollParent.scrollTop = 0;
     } catch (err) {
       console.error("Error loading files:", err);
       tableBody.innerHTML = `
         <tr>
           <td colspan="5" style="text-align: center; color: #d13438; padding: 40px;">
-            Error loading files: ${err.message}
+            Error loading files: ${this.escapeHtml(err.message)}
           </td>
         </tr>
       `;
@@ -84,6 +89,9 @@ const FilesView = {
   renderFiles() {
     const tableBody = document.getElementById("files-table-body");
     if (!tableBody) return;
+
+    const oldPag = document.getElementById("files-pagination");
+    if (oldPag) oldPag.remove();
 
     if (!this.attachments || this.attachments.length === 0) {
       tableBody.innerHTML = `
@@ -112,28 +120,64 @@ const FilesView = {
             </span>
           </div>
         </td>
-        <td style="color: var(--reading-meta-label); white-space: nowrap;">${att.formatted_size}</td>
+        <td style="color: var(--reading-meta-label); white-space: nowrap;">${this.escapeHtml(att.formatted_size)}</td>
         <td style="max-width: 250px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${this.escapeHtml(att.subject || '')}">
           ${this.escapeHtml(att.subject || '(No Subject)')}
         </td>
-        <td style="color: var(--reading-meta-label); white-space: nowrap;">${dateStr}</td>
+        <td style="color: var(--reading-meta-label); white-space: nowrap;">${this.escapeHtml(dateStr)}</td>
         <td style="white-space: nowrap;">
           <div style="display: flex; align-items: center; gap: 6px;">
-            <button class="btn-secondary" style="padding: 2px 6px; font-size: 11px;" onclick="FilesView.openPreview(${idx})">
+            <button class="btn-secondary file-preview-btn" style="padding: 2px 6px; font-size: 11px;">
               Preview
             </button>
-            <a href="${att.download_url}" class="btn-secondary" style="padding: 2px 6px; font-size: 11px; text-decoration: none; color: inherit;" download>
+            <a href="${this.escapeHtml(att.download_url)}" class="btn-secondary" style="padding: 2px 6px; font-size: 11px; text-decoration: none; color: inherit;" download>
               Download
             </a>
-            <button class="btn-secondary" style="padding: 2px 6px; font-size: 11px;" onclick="FilesView.jumpToEmail('${encodeURIComponent(att.folder_path)}', ${att.msg_index})">
+            <button class="btn-secondary file-goto-btn" style="padding: 2px 6px; font-size: 11px;">
               Go to Email &rarr;
             </button>
           </div>
         </td>
       `;
 
+      tr.querySelector(".file-preview-btn")?.addEventListener("click", () => this.openPreview(idx));
+      tr.querySelector(".file-goto-btn")?.addEventListener("click", () => this.jumpToEmail(att.folder_path, att.msg_index));
       tableBody.appendChild(tr);
     });
+
+    const scrollParent = tableBody.closest(".view-content-body");
+    if (this.totalPages > 1 && scrollParent) {
+      const pagEl = document.createElement("div");
+      pagEl.id = "files-pagination";
+      pagEl.style.display = "flex";
+      pagEl.style.alignItems = "center";
+      pagEl.style.justifyContent = "space-between";
+      pagEl.style.padding = "12px 20px";
+      pagEl.style.borderTop = "1px solid var(--border-color)";
+      pagEl.style.background = "var(--sidebar-bg)";
+
+      pagEl.innerHTML = `
+        <button class="btn-secondary" ${this.currentPage <= 1 ? 'disabled' : ''}>&larr; Previous</button>
+        <span style="font-size: 13px;">Page ${this.currentPage} of ${this.totalPages.toLocaleString()}</span>
+        <button class="btn-secondary" ${this.currentPage >= this.totalPages ? 'disabled' : ''}>Next &rarr;</button>
+      `;
+
+      const [prevBtn, , nextBtn] = pagEl.children;
+      prevBtn.onclick = () => {
+        if (this.currentPage > 1) {
+          this.currentPage--;
+          this.loadFiles();
+        }
+      };
+      nextBtn.onclick = () => {
+        if (this.currentPage < this.totalPages) {
+          this.currentPage++;
+          this.loadFiles();
+        }
+      };
+
+      scrollParent.appendChild(pagEl);
+    }
   },
 
   openPreview(idx) {
@@ -142,16 +186,17 @@ const FilesView = {
     MailView.previewAttachment(att.preview_url, att.filename, att.extension, att.formatted_size, att.download_url);
   },
 
-  async jumpToEmail(encodedFolderPath, msgIndex) {
-    const folderPath = decodeURIComponent(encodedFolderPath);
-    App.switchView("mail");
-    await MailView.selectFolder(folderPath);
-    const detail = await API.getMessageDetail(folderPath, msgIndex);
-    MailView.renderReadingPane(detail);
+  async jumpToEmail(folderPath, msgIndex) {
+    await MailView.openSpecificMessage(folderPath, msgIndex);
   },
 
   escapeHtml(str) {
     if (!str) return "";
-    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
   }
 };

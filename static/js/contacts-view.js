@@ -8,6 +8,7 @@ const ContactsView = {
   pageSize: 50,
   totalPages: 1,
   searchQuery: "",
+  eventsBound: false,
 
   async init() {
     this.bindEvents();
@@ -15,6 +16,8 @@ const ContactsView = {
   },
 
   bindEvents() {
+    if (this.eventsBound) return;
+    this.eventsBound = true;
     const searchInput = document.getElementById("contacts-search-input");
     if (searchInput) {
       let debounceTimer = null;
@@ -51,12 +54,14 @@ const ContactsView = {
       }
 
       this.renderContacts();
+      const scrollParent = container.closest(".view-content-body");
+      if (scrollParent) scrollParent.scrollTop = 0;
     } catch (err) {
       console.error("Error loading contacts:", err);
       container.innerHTML = `
         <div class="state-container">
           <div class="state-title" style="color: #d13438;">Error loading contacts</div>
-          <div class="state-subtitle">${err.message}</div>
+          <div class="state-subtitle">${this.escapeHtml(err.message)}</div>
         </div>
       `;
     }
@@ -65,6 +70,9 @@ const ContactsView = {
   renderContacts() {
     const container = document.getElementById("contacts-grid-container");
     if (!container) return;
+
+    const oldPag = document.getElementById("contacts-pagination");
+    if (oldPag) oldPag.remove();
 
     if (!this.contacts || this.contacts.length === 0) {
       container.innerHTML = `
@@ -84,7 +92,7 @@ const ContactsView = {
 
     container.innerHTML = "";
 
-    this.contacts.forEach((contact, idx) => {
+    this.contacts.forEach((contact) => {
       const avatarColor = MailView.getAvatarColor(contact.name || contact.email || "User");
       const initials = MailView.getInitials(contact.name || contact.email || "CO");
 
@@ -110,26 +118,63 @@ const ContactsView = {
             </div>
           ` : ''}
           <div style="margin-top: 8px;">
-            <button class="btn-secondary" style="font-size: 11px; padding: 2px 8px;" onclick="ContactsView.viewContactCard('${contact.folder_path}', ${contact.msg_index})">
+            <button class="btn-secondary view-contact-btn" style="font-size: 11px; padding: 2px 8px;">
               View Contact
             </button>
           </div>
         </div>
       `;
 
+      card.querySelector(".view-contact-btn")?.addEventListener("click", () => {
+        this.viewContactCard(contact.folder_path, contact.msg_index);
+      });
       container.appendChild(card);
     });
+
+    if (this.totalPages > 1 && container.parentElement) {
+      const pagEl = document.createElement("div");
+      pagEl.id = "contacts-pagination";
+      pagEl.style.display = "flex";
+      pagEl.style.alignItems = "center";
+      pagEl.style.justifyContent = "space-between";
+      pagEl.style.padding = "16px 0";
+      pagEl.style.marginTop = "12px";
+
+      pagEl.innerHTML = `
+        <button class="btn-secondary" ${this.currentPage <= 1 ? 'disabled' : ''}>&larr; Previous</button>
+        <span style="font-size: 13px;">Page ${this.currentPage} of ${this.totalPages}</span>
+        <button class="btn-secondary" ${this.currentPage >= this.totalPages ? 'disabled' : ''}>Next &rarr;</button>
+      `;
+
+      const [prevBtn, , nextBtn] = pagEl.children;
+      prevBtn.onclick = () => {
+        if (this.currentPage > 1) {
+          this.currentPage--;
+          this.loadContacts();
+        }
+      };
+      nextBtn.onclick = () => {
+        if (this.currentPage < this.totalPages) {
+          this.currentPage++;
+          this.loadContacts();
+        }
+      };
+
+      container.parentElement.appendChild(pagEl);
+    }
   },
 
   async viewContactCard(folderPath, msgIndex) {
-    App.switchView("mail");
-    await MailView.selectFolder(folderPath);
-    const detail = await API.getMessageDetail(folderPath, msgIndex);
-    MailView.renderReadingPane(detail);
+    await MailView.openSpecificMessage(folderPath, msgIndex);
   },
 
   escapeHtml(str) {
     if (!str) return "";
-    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
   }
 };

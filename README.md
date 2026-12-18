@@ -184,18 +184,34 @@ The script indexes all messages, identifies unique historical messages, skips id
 
 ---
 
+## Configuration
+
+| Environment Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PST_DIR` | `/root` | Primary storage directory for uploaded `.pst` / `.ost` files |
+| `PST_SEARCH_PATHS` | `""` | Comma-separated list of directories scanned for `.pst` / `.ost` archives (also searched alongside `PST_DIR` and the app directory) |
+| `PST_DB_PATH` | `<PST_DIR>/pst_index.db` | Path to the SQLite metadata and FTS5 index database |
+
+---
+
 ## REST API Reference
 
 | Endpoint | Method | Description |
 | :--- | :---: | :--- |
 | `/api/status` | `GET` | Retrieve active PST archive status, message counts, and indexing state |
 | `/api/psts` | `GET` | List discovered PST archives |
-| `/api/psts/switch` | `POST` | Switch active PST file (`{"pst_path": "..."}`) |
-| `/api/folders` | `GET` | Retrieve folder hierarchy tree with message counts |
+| `/api/psts/select` | `POST` | Switch active PST file (`{"pst_path": "..."}`) within allowed search paths |
+| `/api/psts/upload` | `POST` | Upload a `.pst` or `.ost` archive to `PST_DIR` |
+| `/api/index/start` | `POST` | Trigger background indexing (`?force=true` to re-index) |
+| `/api/folders` | `GET` | Retrieve folder hierarchy tree with live message counts |
 | `/api/messages` | `GET` | Query folder messages with pagination, sorting (`timestamp`, `subject`, `size`), and filters (`unread`, `flagged`, `has_attachments`) |
 | `/api/messages/detail` | `GET` | Retrieve message details, recipient headers, and body content |
-| `/api/messages/export-eml` | `GET` | Export message as standard RFC-822 `.eml` file |
+| `/api/messages/eml` | `GET` | Export message as standard RFC-822 `.eml` file |
+| `/api/messages/flag` | `POST` | Toggle message flagged state |
+| `/api/messages/read` | `POST` | Toggle message read/unread state |
 | `/api/search` | `GET` | Multi-word FTS5 search query (`?q=...&folder_path=...&page=1`) |
+| `/api/calendar` | `GET` | Query paginated calendar events and search |
+| `/api/contacts` | `GET` | Query paginated contacts and search |
 | `/api/attachment` | `GET` | Download or stream binary attachment (`?folder_path=...&msg_index=...&att_index=...`) |
 | `/api/attachment/render-pdf` | `GET` | Convert document to PDF stream for in-browser preview |
 | `/api/attachments/all` | `GET` | Global attachment search and filter for Files Explorer view |

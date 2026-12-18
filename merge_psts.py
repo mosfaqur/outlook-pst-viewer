@@ -285,6 +285,15 @@ def run_merge():
     """)
     conn.commit()
 
+    cur.execute("""
+    UPDATE folders
+    SET message_count = (
+        SELECT COUNT(*) FROM messages m
+        WHERE m.pst_path = folders.pst_path AND m.folder_path = folders.folder_path
+    )
+    WHERE pst_path = ?;
+    """, (COMBINED_ALIAS,))
+
     cur.execute("SELECT COUNT(*) as total FROM messages WHERE pst_path = ?;", (COMBINED_ALIAS,))
     combined_total = cur.fetchone()["total"]
 

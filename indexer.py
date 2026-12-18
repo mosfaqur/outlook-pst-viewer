@@ -8,6 +8,7 @@ import re
 import sqlite3
 import threading
 import time
+import urllib.parse
 import logging
 from typing import Dict, List, Optional, Any, Tuple
 from pst_parser import PSTParser
@@ -198,6 +199,7 @@ class PSTIndexer:
     def _index_worker(self, parser: PSTParser, force: bool = False):
         pst_path = parser.pst_path
         logger.info(f"Starting index worker for: {pst_path}")
+        conn = None
 
         try:
             tree = parser.get_folder_tree()
@@ -223,9 +225,6 @@ class PSTIndexer:
                 logger.info("PST already fully indexed.")
                 self.progress["processed_messages"] = total_messages_all
                 self.progress["percent"] = 100.0
-                self.progress["is_indexing"] = False
-                self.is_indexing = False
-                conn.close()
                 return
 
             # Save folders
@@ -365,7 +364,6 @@ class PSTIndexer:
             WHERE pst_path = ?;
             """, (processed_count, pst_path))
             conn.commit()
-            conn.close()
 
             self.progress["processed_messages"] = processed_count
             self.progress["percent"] = 100.0
@@ -375,6 +373,10 @@ class PSTIndexer:
         except Exception as e:
             logger.error(f"Error during indexing: {e}", exc_info=True)
         finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
             self.is_indexing = False
             self.progress["is_indexing"] = False
 
@@ -424,6 +426,46 @@ class PSTIndexer:
         except Exception as e:
             logger.error(f"Batch commit error: {e}")
 
+    @staticmethod
+    def _append_message_filters(
+        where_clauses: List[str],
+        params: List[Any],
+        folder_path: Optional[str] = None,
+        filter_type: str = "all",
+        has_attachment: Optional[bool] = None,
+        date_from: Optional[int] = None,
+        date_to: Optional[int] = None,
+    ) -> None:
+        """Append shared folder, flag, attachment, and date filters uniformly."""
+        if folder_path:
+            where_clauses.append("m.folder_path = ?")
+            params.append(folder_path)
+        if filter_type == "unread":
+            where_clauses.append("m.is_read = 0")
+        elif filter_type == "flagged":
+            where_clauses.append("m.is_flagged = 1")
+        elif filter_type == "has_attachments":
+            where_clauses.append("m.has_attachments = 1")
+        if has_attachment is True:
+            where_clauses.append("m.has_attachments = 1")
+        elif has_attachment is False:
+            where_clauses.append("m.has_attachments = 0")
+        if date_from:
+            where_clauses.append("m.timestamp >= ?")
+            params.append(date_from)
+        if date_to:
+            where_clauses.append("m.timestamp <= ?")
+            params.append(date_to)
+
+    @staticmethod
+    def _normalize_message_rows(rows: List[sqlite3.Row]) -> List[Dict[str, Any]]:
+        result = [dict(row) for row in rows]
+        for r in result:
+            r["has_attachments"] = bool(r["has_attachments"])
+            r["is_read"] = bool(r["is_read"])
+            r["is_flagged"] = bool(r["is_flagged"])
+        return result
+
     def query_messages(
         self,
         pst_path: str,
@@ -437,92 +479,97 @@ class PSTIndexer:
     ) -> Tuple[List[Dict[str, Any]], int]:
         """Query indexed messages with filtering, smart multi-word full-text search, and sorting."""
         conn = self._get_connection()
-        cur = conn.cursor()
+        try:
+            cur = conn.cursor()
 
-        valid_sort_cols = {
-            "timestamp": "m.timestamp",
-            "subject": "m.subject COLLATE NOCASE",
-            "sender_name": "m.sender_name COLLATE NOCASE",
-            "size": "m.num_attachments"
-        }
-        order_col = valid_sort_cols.get(sort_by, "m.timestamp")
-        order_dir = "ASC" if sort_dir.upper() == "ASC" else "DESC"
+            valid_sort_cols = {
+                "timestamp": "m.timestamp",
+                "subject": "m.subject COLLATE NOCASE",
+                "sender_name": "m.sender_name COLLATE NOCASE",
+                "size": "m.num_attachments"
+            }
+            order_col = valid_sort_cols.get(sort_by, "m.timestamp")
+            order_dir = "ASC" if sort_dir.upper() == "ASC" else "DESC"
 
-        # If a search query is given, execute multi-strategy search
-        if search_query and search_query.strip():
-            clean_fts_and = self._build_smart_fts_query(search_query, mode="and")
-            clean_fts_or = self._build_smart_fts_query(search_query, mode="or")
+            # If a search query is given, execute multi-strategy search
+            if search_query and search_query.strip():
+                clean_fts_and = self._build_smart_fts_query(search_query, mode="and")
+                clean_fts_or = self._build_smart_fts_query(search_query, mode="or")
 
-            # Try Tier 1: Smart AND FTS, then Tier 2: Smart OR FTS
-            for fts_attempt, is_or in [(clean_fts_and, False), (clean_fts_or, True)]:
-                if not fts_attempt:
-                    continue
+                # Try Tier 1: Smart AND FTS, then Tier 2: Smart OR FTS
+                for fts_attempt, is_or in [(clean_fts_and, False), (clean_fts_or, True)]:
+                    if not fts_attempt:
+                        continue
 
-                where_clauses = ["+m.pst_path = ?"]
-                params = [fts_attempt, pst_path]
+                    where_clauses = ["+m.pst_path = ?"]
+                    params: List[Any] = [fts_attempt, pst_path]
+                    self._append_message_filters(where_clauses, params, folder_path=folder_path, filter_type=filter_type)
 
-                if folder_path:
-                    where_clauses.append("m.folder_path = ?")
-                    params.append(folder_path)
-
-                if filter_type == "unread":
-                    where_clauses.append("m.is_read = 0")
-                elif filter_type == "flagged":
-                    where_clauses.append("m.is_flagged = 1")
-                elif filter_type == "has_attachments":
-                    where_clauses.append("m.has_attachments = 1")
-
-                where_sql = " AND ".join(where_clauses)
-                try:
-                    count_sql = f"""
-                    SELECT COUNT(*) as cnt
-                    FROM (SELECT rowid as fts_id FROM messages_fts WHERE messages_fts MATCH ?) f
-                    JOIN messages m ON m.id = f.fts_id
-                    WHERE {where_sql}
-                    """
-                    cur.execute(count_sql, params)
-                    total_count = cur.fetchone()["cnt"]
-
-                    if total_count > 0 or not is_or:
-                        query_sql = f"""
-                        SELECT m.id, m.pst_path, m.folder_path, m.msg_index, m.subject, m.sender_name,
-                               m.sender_email, m.to_display, m.cc_display, m.date_str, m.timestamp,
-                               m.has_attachments, m.num_attachments, m.snippet, m.is_read, m.is_flagged
+                    where_sql = " AND ".join(where_clauses)
+                    try:
+                        count_sql = f"""
+                        SELECT COUNT(*) as cnt
                         FROM (SELECT rowid as fts_id FROM messages_fts WHERE messages_fts MATCH ?) f
                         JOIN messages m ON m.id = f.fts_id
                         WHERE {where_sql}
-                        ORDER BY {order_col} {order_dir}
-                        LIMIT ? OFFSET ?
                         """
-                        query_params = list(params)
-                        query_params.extend([limit, offset])
-                        cur.execute(query_sql, query_params)
-                        rows = [dict(row) for row in cur.fetchall()]
+                        cur.execute(count_sql, params)
+                        total_count = cur.fetchone()["cnt"]
 
-                        if rows or not is_or:
-                            conn.close()
-                            for r in rows:
-                                r["has_attachments"] = bool(r["has_attachments"])
-                                r["is_read"] = bool(r["is_read"])
-                                r["is_flagged"] = bool(r["is_flagged"])
-                            return rows, total_count
-                except Exception as e:
-                    logger.debug(f"FTS query attempt error: {e}")
+                        if total_count > 0 or not is_or:
+                            query_sql = f"""
+                            SELECT m.id, m.pst_path, m.folder_path, m.msg_index, m.subject, m.sender_name,
+                                   m.sender_email, m.to_display, m.cc_display, m.date_str, m.timestamp,
+                                   m.has_attachments, m.num_attachments, m.snippet, m.is_read, m.is_flagged
+                            FROM (SELECT rowid as fts_id FROM messages_fts WHERE messages_fts MATCH ?) f
+                            JOIN messages m ON m.id = f.fts_id
+                            WHERE {where_sql}
+                            ORDER BY {order_col} {order_dir}
+                            LIMIT ? OFFSET ?
+                            """
+                            query_params = list(params)
+                            query_params.extend([limit, offset])
+                            cur.execute(query_sql, query_params)
+                            rows = self._normalize_message_rows(cur.fetchall())
 
-            # Tier 3 Fallback: SQL Substring LIKE search
+                            if rows or not is_or:
+                                return rows, total_count
+                    except Exception as e:
+                        logger.debug(f"FTS query attempt error: {e}")
+
+                # Tier 3 Fallback: SQL Substring LIKE search
+                where_clauses = ["m.pst_path = ?"]
+                params = [pst_path]
+                self._append_message_filters(where_clauses, params, folder_path=folder_path, filter_type=filter_type)
+
+                like_pattern = f"%{search_query.strip()}%"
+                where_clauses.append("(m.subject LIKE ? OR m.sender_name LIKE ? OR m.sender_email LIKE ? OR m.to_display LIKE ? OR m.snippet LIKE ?)")
+                params.extend([like_pattern, like_pattern, like_pattern, like_pattern, like_pattern])
+
+                where_sql = " AND ".join(where_clauses)
+                cur.execute(f"SELECT COUNT(*) as cnt FROM messages m WHERE {where_sql}", params)
+                total_count = cur.fetchone()["cnt"]
+
+                query_sql = f"""
+                SELECT m.id, m.pst_path, m.folder_path, m.msg_index, m.subject, m.sender_name,
+                       m.sender_email, m.to_display, m.cc_display, m.date_str, m.timestamp,
+                       m.has_attachments, m.num_attachments, m.snippet, m.is_read, m.is_flagged
+                FROM messages m
+                WHERE {where_sql}
+                ORDER BY {order_col} {order_dir}
+                LIMIT ? OFFSET ?
+                """
+                params.extend([limit, offset])
+                cur.execute(query_sql, params)
+                return self._normalize_message_rows(cur.fetchall()), total_count
+
+            # Standard non-search browse query
             where_clauses = ["m.pst_path = ?"]
             params = [pst_path]
-            if folder_path:
-                where_clauses.append("m.folder_path = ?")
-                params.append(folder_path)
-
-            like_pattern = f"%{search_query.strip()}%"
-            where_clauses.append("(m.subject LIKE ? OR m.sender_name LIKE ? OR m.sender_email LIKE ? OR m.to_display LIKE ? OR m.snippet LIKE ?)")
-            params.extend([like_pattern, like_pattern, like_pattern, like_pattern, like_pattern])
+            self._append_message_filters(where_clauses, params, folder_path=folder_path, filter_type=filter_type)
 
             where_sql = " AND ".join(where_clauses)
-            count_sql = f"SELECT COUNT(*) as cnt FROM messages m WHERE {where_sql}"
-            cur.execute(count_sql, params)
+            cur.execute(f"SELECT COUNT(*) as cnt FROM messages m WHERE {where_sql}", params)
             total_count = cur.fetchone()["cnt"]
 
             query_sql = f"""
@@ -536,54 +583,9 @@ class PSTIndexer:
             """
             params.extend([limit, offset])
             cur.execute(query_sql, params)
-            rows = [dict(row) for row in cur.fetchall()]
+            return self._normalize_message_rows(cur.fetchall()), total_count
+        finally:
             conn.close()
-            for r in rows:
-                r["has_attachments"] = bool(r["has_attachments"])
-                r["is_read"] = bool(r["is_read"])
-                r["is_flagged"] = bool(r["is_flagged"])
-            return rows, total_count
-
-        # Standard non-search browse query
-        where_clauses = ["m.pst_path = ?"]
-        params = [pst_path]
-
-        if folder_path:
-            where_clauses.append("m.folder_path = ?")
-            params.append(folder_path)
-
-        if filter_type == "unread":
-            where_clauses.append("m.is_read = 0")
-        elif filter_type == "flagged":
-            where_clauses.append("m.is_flagged = 1")
-        elif filter_type == "has_attachments":
-            where_clauses.append("m.has_attachments = 1")
-
-        where_sql = " AND ".join(where_clauses)
-        count_sql = f"SELECT COUNT(*) as cnt FROM messages m WHERE {where_sql}"
-        cur.execute(count_sql, params)
-        total_count = cur.fetchone()["cnt"]
-
-        query_sql = f"""
-        SELECT m.id, m.pst_path, m.folder_path, m.msg_index, m.subject, m.sender_name,
-               m.sender_email, m.to_display, m.cc_display, m.date_str, m.timestamp,
-               m.has_attachments, m.num_attachments, m.snippet, m.is_read, m.is_flagged
-        FROM messages m
-        WHERE {where_sql}
-        ORDER BY {order_col} {order_dir}
-        LIMIT ? OFFSET ?
-        """
-        params.extend([limit, offset])
-        cur.execute(query_sql, params)
-        rows = [dict(row) for row in cur.fetchall()]
-        conn.close()
-
-        for r in rows:
-            r["has_attachments"] = bool(r["has_attachments"])
-            r["is_read"] = bool(r["is_read"])
-            r["is_flagged"] = bool(r["is_flagged"])
-
-        return rows, total_count
 
     def global_search(
         self,
@@ -598,114 +600,99 @@ class PSTIndexer:
     ) -> Tuple[List[Dict[str, Any]], int]:
         """High performance global search across entire PST archive with smart multi-word matching."""
         conn = self._get_connection()
-        cur = conn.cursor()
+        try:
+            cur = conn.cursor()
 
-        clean_fts_and = self._build_smart_fts_query(query, mode="and")
-        clean_fts_or = self._build_smart_fts_query(query, mode="or")
+            clean_fts_and = self._build_smart_fts_query(query, mode="and")
+            clean_fts_or = self._build_smart_fts_query(query, mode="or")
 
-        for fts_attempt, is_or in [(clean_fts_and, False), (clean_fts_or, True)]:
-            if not fts_attempt:
-                continue
+            for fts_attempt, is_or in [(clean_fts_and, False), (clean_fts_or, True)]:
+                if not fts_attempt:
+                    continue
 
-            where_clauses = ["+m.pst_path = ?"]
-            params = [fts_attempt, pst_path]
+                where_clauses = ["+m.pst_path = ?"]
+                params: List[Any] = [fts_attempt, pst_path]
+                self._append_message_filters(
+                    where_clauses,
+                    params,
+                    folder_path=folder_path,
+                    has_attachment=has_attachment,
+                    date_from=date_from,
+                    date_to=date_to,
+                )
 
-            if folder_path:
-                where_clauses.append("m.folder_path = ?")
-                params.append(folder_path)
+                where_sql = " AND ".join(where_clauses)
 
-            if has_attachment is True:
-                where_clauses.append("m.has_attachments = 1")
-            elif has_attachment is False:
-                where_clauses.append("m.has_attachments = 0")
-
-            if date_from:
-                where_clauses.append("m.timestamp >= ?")
-                params.append(date_from)
-            if date_to:
-                where_clauses.append("m.timestamp <= ?")
-                params.append(date_to)
-
-            where_sql = " AND ".join(where_clauses)
-
-            try:
-                count_sql = f"""
-                SELECT COUNT(*) as cnt
-                FROM (SELECT rowid as fts_id FROM messages_fts WHERE messages_fts MATCH ?) f
-                JOIN messages m ON m.id = f.fts_id
-                WHERE {where_sql}
-                """
-                cur.execute(count_sql, params)
-                total_count = cur.fetchone()["cnt"]
-
-                if total_count > 0 or not is_or:
-                    query_sql = f"""
-                    SELECT m.id, m.pst_path, m.folder_path, m.msg_index, m.subject, m.sender_name,
-                           m.sender_email, m.to_display, m.cc_display, m.date_str, m.timestamp,
-                           m.has_attachments, m.num_attachments, m.snippet, m.is_read, m.is_flagged,
-                           m.subject as match_subject,
-                           m.snippet as match_snippet
+                try:
+                    count_sql = f"""
+                    SELECT COUNT(*) as cnt
                     FROM (SELECT rowid as fts_id FROM messages_fts WHERE messages_fts MATCH ?) f
                     JOIN messages m ON m.id = f.fts_id
                     WHERE {where_sql}
-                    ORDER BY m.timestamp DESC
-                    LIMIT ? OFFSET ?
                     """
-                    query_params = list(params)
-                    query_params.extend([limit, offset])
+                    cur.execute(count_sql, params)
+                    total_count = cur.fetchone()["cnt"]
 
-                    cur.execute(query_sql, query_params)
-                    rows = [dict(row) for row in cur.fetchall()]
+                    if total_count > 0 or not is_or:
+                        query_sql = f"""
+                        SELECT m.id, m.pst_path, m.folder_path, m.msg_index, m.subject, m.sender_name,
+                               m.sender_email, m.to_display, m.cc_display, m.date_str, m.timestamp,
+                               m.has_attachments, m.num_attachments, m.snippet, m.is_read, m.is_flagged,
+                               m.subject as match_subject,
+                               m.snippet as match_snippet
+                        FROM (SELECT rowid as fts_id FROM messages_fts WHERE messages_fts MATCH ?) f
+                        JOIN messages m ON m.id = f.fts_id
+                        WHERE {where_sql}
+                        ORDER BY m.timestamp DESC
+                        LIMIT ? OFFSET ?
+                        """
+                        query_params = list(params)
+                        query_params.extend([limit, offset])
 
-                    if rows or not is_or:
-                        conn.close()
-                        for r in rows:
-                            r["has_attachments"] = bool(r["has_attachments"])
-                            r["is_read"] = bool(r["is_read"])
-                            r["is_flagged"] = bool(r["is_flagged"])
-                        return rows, total_count
-            except Exception as e:
-                logger.debug(f"FTS global search attempt error: {e}")
+                        cur.execute(query_sql, query_params)
+                        rows = self._normalize_message_rows(cur.fetchall())
 
-        # Tier 3 Fallback: SQL Substring LIKE search
-        where_clauses = ["m.pst_path = ?"]
-        params = [pst_path]
+                        if rows or not is_or:
+                            return rows, total_count
+                except Exception as e:
+                    logger.debug(f"FTS global search attempt error: {e}")
 
-        if folder_path:
-            where_clauses.append("m.folder_path = ?")
-            params.append(folder_path)
+            # Tier 3 Fallback: SQL Substring LIKE search
+            where_clauses = ["m.pst_path = ?"]
+            params = [pst_path]
+            self._append_message_filters(
+                where_clauses,
+                params,
+                folder_path=folder_path,
+                has_attachment=has_attachment,
+                date_from=date_from,
+                date_to=date_to,
+            )
 
-        like_pattern = f"%{query.strip()}%"
-        where_clauses.append("(m.subject LIKE ? OR m.sender_name LIKE ? OR m.sender_email LIKE ? OR m.to_display LIKE ? OR m.snippet LIKE ?)")
-        params.extend([like_pattern, like_pattern, like_pattern, like_pattern, like_pattern])
+            like_pattern = f"%{query.strip()}%"
+            where_clauses.append("(m.subject LIKE ? OR m.sender_name LIKE ? OR m.sender_email LIKE ? OR m.to_display LIKE ? OR m.snippet LIKE ?)")
+            params.extend([like_pattern, like_pattern, like_pattern, like_pattern, like_pattern])
 
-        where_sql = " AND ".join(where_clauses)
-        count_sql = f"SELECT COUNT(*) as cnt FROM messages m WHERE {where_sql}"
-        cur.execute(count_sql, params)
-        total_count = cur.fetchone()["cnt"]
+            where_sql = " AND ".join(where_clauses)
+            cur.execute(f"SELECT COUNT(*) as cnt FROM messages m WHERE {where_sql}", params)
+            total_count = cur.fetchone()["cnt"]
 
-        query_sql = f"""
-        SELECT m.id, m.pst_path, m.folder_path, m.msg_index, m.subject, m.sender_name,
-               m.sender_email, m.to_display, m.cc_display, m.date_str, m.timestamp,
-               m.has_attachments, m.num_attachments, m.snippet, m.is_read, m.is_flagged,
-               m.subject as match_subject,
-               m.snippet as match_snippet
-        FROM messages m
-        WHERE {where_sql}
-        ORDER BY m.timestamp DESC
-        LIMIT ? OFFSET ?
-        """
-        params.extend([limit, offset])
-        cur.execute(query_sql, params)
-        rows = [dict(row) for row in cur.fetchall()]
-        conn.close()
-
-        for r in rows:
-            r["has_attachments"] = bool(r["has_attachments"])
-            r["is_read"] = bool(r["is_read"])
-            r["is_flagged"] = bool(r["is_flagged"])
-
-        return rows, total_count
+            query_sql = f"""
+            SELECT m.id, m.pst_path, m.folder_path, m.msg_index, m.subject, m.sender_name,
+                   m.sender_email, m.to_display, m.cc_display, m.date_str, m.timestamp,
+                   m.has_attachments, m.num_attachments, m.snippet, m.is_read, m.is_flagged,
+                   m.subject as match_subject,
+                   m.snippet as match_snippet
+            FROM messages m
+            WHERE {where_sql}
+            ORDER BY m.timestamp DESC
+            LIMIT ? OFFSET ?
+            """
+            params.extend([limit, offset])
+            cur.execute(query_sql, params)
+            return self._normalize_message_rows(cur.fetchall()), total_count
+        finally:
+            conn.close()
 
     def query_attachments(
         self,
@@ -719,110 +706,204 @@ class PSTIndexer:
     ) -> Tuple[List[Dict[str, Any]], int]:
         """Query attachments across the entire PST."""
         conn = self._get_connection()
-        cur = conn.cursor()
+        try:
+            cur = conn.cursor()
 
-        where_clauses = ["pst_path = ?"]
-        params = [pst_path]
+            where_clauses = ["pst_path = ?"]
+            params: List[Any] = [pst_path]
 
-        if folder_path:
-            where_clauses.append("folder_path = ?")
-            params.append(folder_path)
+            if folder_path:
+                where_clauses.append("folder_path = ?")
+                params.append(folder_path)
 
-        if query and query.strip():
-            where_clauses.append("(filename LIKE ? OR subject LIKE ? OR sender_name LIKE ?)")
-            q_like = f"%{query.strip()}%"
-            params.extend([q_like, q_like, q_like])
+            if query and query.strip():
+                where_clauses.append("(filename LIKE ? OR subject LIKE ? OR sender_name LIKE ?)")
+                q_like = f"%{query.strip()}%"
+                params.extend([q_like, q_like, q_like])
 
-        if extension:
-            where_clauses.append("extension = ?")
-            params.append(extension.lower().strip("."))
+            if extension:
+                where_clauses.append("extension = ?")
+                params.append(extension.lower().strip("."))
 
-        if file_type == "image":
-            where_clauses.append("is_image = 1")
-        elif file_type == "pdf":
-            where_clauses.append("is_pdf = 1")
-        elif file_type == "document":
-            where_clauses.append("extension IN ('doc', 'docx', 'rtf', 'txt', 'odt', 'pdf')")
-        elif file_type == "spreadsheet":
-            where_clauses.append("extension IN ('xls', 'xlsx', 'csv', 'ods')")
-        elif file_type == "presentation":
-            where_clauses.append("extension IN ('ppt', 'pptx', 'odp')")
-        elif file_type == "archive":
-            where_clauses.append("extension IN ('zip', 'rar', '7z', 'tar', 'gz', 'bz2')")
+            if file_type == "image":
+                where_clauses.append("is_image = 1")
+            elif file_type == "pdf":
+                where_clauses.append("is_pdf = 1")
+            elif file_type == "document":
+                where_clauses.append("extension IN ('doc', 'docx', 'rtf', 'txt', 'odt', 'pdf')")
+            elif file_type == "spreadsheet":
+                where_clauses.append("extension IN ('xls', 'xlsx', 'csv', 'ods')")
+            elif file_type == "presentation":
+                where_clauses.append("extension IN ('ppt', 'pptx', 'odp')")
+            elif file_type == "archive":
+                where_clauses.append("extension IN ('zip', 'rar', '7z', 'tar', 'gz', 'bz2')")
 
-        where_sql = " AND ".join(where_clauses)
+            where_sql = " AND ".join(where_clauses)
 
-        cur.execute(f"SELECT COUNT(*) as cnt FROM attachments WHERE {where_sql}", params)
-        total_count = cur.fetchone()["cnt"]
+            cur.execute(f"SELECT COUNT(*) as cnt FROM attachments WHERE {where_sql}", params)
+            total_count = cur.fetchone()["cnt"]
 
-        query_sql = f"""
-        SELECT id, pst_path, folder_path, msg_index, att_index, filename, size, formatted_size,
-               mime, extension, is_image, is_pdf, subject, sender_name, date_str, timestamp
-        FROM attachments
-        WHERE {where_sql}
-        ORDER BY timestamp DESC
-        LIMIT ? OFFSET ?
-        """
-        params.extend([limit, offset])
+            query_sql = f"""
+            SELECT id, pst_path, folder_path, msg_index, att_index, filename, size, formatted_size,
+                   mime, extension, is_image, is_pdf, subject, sender_name, date_str, timestamp
+            FROM attachments
+            WHERE {where_sql}
+            ORDER BY timestamp DESC
+            LIMIT ? OFFSET ?
+            """
+            params.extend([limit, offset])
 
-        cur.execute(query_sql, params)
-        rows = [dict(row) for row in cur.fetchall()]
-        conn.close()
+            cur.execute(query_sql, params)
+            rows = [dict(row) for row in cur.fetchall()]
 
-        for r in rows:
-            r["is_image"] = bool(r["is_image"])
-            r["is_pdf"] = bool(r["is_pdf"])
-            r["download_url"] = f"/api/attachment?folder_path={r['folder_path']}&msg_index={r['msg_index']}&att_index={r['att_index']}"
-            r["preview_url"] = f"/api/attachment?folder_path={r['folder_path']}&msg_index={r['msg_index']}&att_index={r['att_index']}&inline=1"
+            for r in rows:
+                r["is_image"] = bool(r["is_image"])
+                r["is_pdf"] = bool(r["is_pdf"])
+                encoded_folder = urllib.parse.quote(r["folder_path"], safe="")
+                r["download_url"] = f"/api/attachment?folder_path={encoded_folder}&msg_index={r['msg_index']}&att_index={r['att_index']}"
+                r["preview_url"] = f"/api/attachment?folder_path={encoded_folder}&msg_index={r['msg_index']}&att_index={r['att_index']}&inline=1"
 
-        return rows, total_count
+            return rows, total_count
+        finally:
+            conn.close()
 
     def toggle_flag(self, pst_path: str, folder_path: str, msg_index: int, is_flagged: bool):
         conn = self._get_connection()
-        conn.execute("""
-        UPDATE messages SET is_flagged = ?
-        WHERE pst_path = ? AND folder_path = ? AND msg_index = ?;
-        """, (1 if is_flagged else 0, pst_path, folder_path, msg_index))
-        conn.commit()
-        conn.close()
+        try:
+            conn.execute("""
+            UPDATE messages SET is_flagged = ?
+            WHERE pst_path = ? AND folder_path = ? AND msg_index = ?;
+            """, (1 if is_flagged else 0, pst_path, folder_path, msg_index))
+            conn.commit()
+        finally:
+            conn.close()
 
     def toggle_read(self, pst_path: str, folder_path: str, msg_index: int, is_read: bool):
         conn = self._get_connection()
-        conn.execute("""
-        UPDATE messages SET is_read = ?
-        WHERE pst_path = ? AND folder_path = ? AND msg_index = ?;
-        """, (1 if is_read else 0, pst_path, folder_path, msg_index))
-        conn.commit()
-        conn.close()
+        try:
+            conn.execute("""
+            UPDATE messages SET is_read = ?
+            WHERE pst_path = ? AND folder_path = ? AND msg_index = ?;
+            """, (1 if is_read else 0, pst_path, folder_path, msg_index))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def is_pst_indexed(self, pst_path: str) -> bool:
+        """Return True if pst_meta marks this PST complete or folders are already indexed."""
+        conn = self._get_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT status FROM pst_meta WHERE pst_path = ?", (pst_path,))
+            row = cur.fetchone()
+            if row and row["status"] == "complete":
+                return True
+            cur.execute("SELECT 1 FROM folders WHERE pst_path = ? LIMIT 1", (pst_path,))
+            return cur.fetchone() is not None
+        finally:
+            conn.close()
+
+    def get_folder_tree(self, pst_path: str) -> List[Dict[str, Any]]:
+        """Reconstruct hierarchical folder tree with live message counts from SQLite."""
+        conn = self._get_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute("""
+            SELECT folder_path, name, folder_type, message_count, subfolder_count, parent_path
+            FROM folders
+            WHERE pst_path = ?
+            ORDER BY id ASC
+            """, (pst_path,))
+            folder_rows = cur.fetchall()
+            if not folder_rows:
+                return []
+
+            cur.execute("""
+            SELECT folder_path, COUNT(*) as cnt
+            FROM messages
+            WHERE pst_path = ?
+            GROUP BY folder_path
+            """, (pst_path,))
+            live_counts = {r["folder_path"]: r["cnt"] for r in cur.fetchall()}
+
+            nodes_by_path: Dict[str, Dict[str, Any]] = {}
+            ordered_nodes: List[Dict[str, Any]] = []
+            for r in folder_rows:
+                fp = r["folder_path"]
+                node = {
+                    "name": r["name"],
+                    "path": fp,
+                    "type": r["folder_type"] or PSTParser._detect_folder_type(r["name"]),
+                    "message_count": live_counts.get(fp, r["message_count"] or 0),
+                    "subfolder_count": r["subfolder_count"] or 0,
+                    "children": [],
+                }
+                nodes_by_path[fp] = node
+                ordered_nodes.append(node)
+
+            roots: List[Dict[str, Any]] = []
+            for node in ordered_nodes:
+                fp = node["path"]
+                parent_path = fp.rsplit("/", 1)[0] if "/" in fp else ""
+                if parent_path and parent_path in nodes_by_path:
+                    nodes_by_path[parent_path]["children"].append(node)
+                else:
+                    roots.append(node)
+
+            for node in ordered_nodes:
+                if node["children"]:
+                    node["subfolder_count"] = len(node["children"])
+
+            return roots
+        finally:
+            conn.close()
+
+    def find_folder_by_type(self, pst_path: str, folder_type: str, default_path: str) -> str:
+        """Find best matching folder path by folder_type (e.g., 'calendar', 'contacts') in SQLite."""
+        conn = self._get_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute("""
+            SELECT folder_path, name, message_count
+            FROM folders
+            WHERE pst_path = ? AND (folder_type = ? OR LOWER(name) LIKE ?)
+            ORDER BY CASE WHEN LOWER(name) = ? THEN 0 ELSE 1 END, message_count DESC
+            LIMIT 1
+            """, (pst_path, folder_type, f"%{folder_type}%", folder_type))
+            row = cur.fetchone()
+            return row["folder_path"] if row else default_path
+        finally:
+            conn.close()
 
     def get_stats(self, pst_path: str) -> Dict[str, Any]:
         conn = self._get_connection()
-        cur = conn.cursor()
+        try:
+            cur = conn.cursor()
 
-        cur.execute("SELECT * FROM pst_meta WHERE pst_path = ?", (pst_path,))
-        meta = cur.fetchone()
+            cur.execute("SELECT * FROM pst_meta WHERE pst_path = ?", (pst_path,))
+            meta = cur.fetchone()
 
-        cur.execute("SELECT COUNT(*) as count FROM messages WHERE pst_path = ?", (pst_path,))
-        indexed_count = cur.fetchone()["count"]
+            cur.execute("SELECT COUNT(*) as count FROM messages WHERE pst_path = ?", (pst_path,))
+            indexed_count = cur.fetchone()["count"]
 
-        cur.execute("SELECT COUNT(*) as count FROM attachments WHERE pst_path = ?", (pst_path,))
-        att_count = cur.fetchone()["count"]
+            cur.execute("SELECT COUNT(*) as count FROM attachments WHERE pst_path = ?", (pst_path,))
+            att_count = cur.fetchone()["count"]
 
-        cur.execute("SELECT COUNT(*) as count FROM folders WHERE pst_path = ?", (pst_path,))
-        folder_count = cur.fetchone()["count"]
+            cur.execute("SELECT COUNT(*) as count FROM folders WHERE pst_path = ?", (pst_path,))
+            folder_count = cur.fetchone()["count"]
 
-        conn.close()
-
-        return {
-            "pst_path": pst_path,
-            "file_size": meta["file_size"] if meta else 0,
-            "total_messages": meta["total_messages"] if meta else indexed_count,
-            "indexed_messages": indexed_count,
-            "total_attachments": att_count,
-            "total_folders": folder_count,
-            "status": meta["status"] if meta else ("complete" if indexed_count > 0 else "idle"),
-            "progress": self.progress
-        }
+            return {
+                "pst_path": pst_path,
+                "file_size": meta["file_size"] if meta else 0,
+                "total_messages": meta["total_messages"] if meta else indexed_count,
+                "indexed_messages": indexed_count,
+                "total_attachments": att_count,
+                "total_folders": folder_count,
+                "status": meta["status"] if meta else ("complete" if indexed_count > 0 else "idle"),
+                "progress": self.progress
+            }
+        finally:
+            conn.close()
 
     @staticmethod
     def _build_smart_fts_query(query: str, mode: str = "and") -> str:
