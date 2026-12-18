@@ -249,6 +249,16 @@ impl DbManager {
         let Ok(conn) = self.connect() else {
             return 0;
         };
+        let exists: i64 = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE pst_path = ?1 LIMIT 1)",
+                [pst_path],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if exists == 0 {
+            return 0;
+        }
         conn.query_row(
             "SELECT COUNT(*) FROM messages WHERE pst_path = ?1",
             [pst_path],
@@ -480,10 +490,13 @@ impl DbManager {
         Ok(())
     }
 
-    pub fn get_pst_counts_map(&self) -> HashMap<String, (i64, i64, String)> {
+    pub fn get_pst_counts_and_combined(
+        &self,
+        combined_alias: &str,
+    ) -> (HashMap<String, (i64, i64, String)>, i64) {
         let mut map = HashMap::new();
         let Ok(conn) = self.connect() else {
-            return map;
+            return (map, 0);
         };
         if let Ok(mut stmt) =
             conn.prepare("SELECT pst_path, indexed_messages, total_messages, status FROM pst_meta")
@@ -502,7 +515,24 @@ impl DbManager {
                 }
             }
         }
-        map
+        let comb_exists: i64 = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE pst_path = ?1 LIMIT 1)",
+                [combined_alias],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let comb_count = if comb_exists != 0 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM messages WHERE pst_path = ?1",
+                [combined_alias],
+                |r| r.get(0),
+            )
+            .unwrap_or(0)
+        } else {
+            0
+        };
+        (map, comb_count)
     }
 
     pub fn get_stats_multi(&self, pst_paths: &[String]) -> PstStats {
@@ -558,31 +588,37 @@ impl DbManager {
         let mut indexed_count = 0i64;
         let mut att_count = 0i64;
         let mut folder_count = 0i64;
+        let actively_indexing = self.is_indexing.lock().map(|b| *b).unwrap_or(false);
 
         if let Ok(conn) = self.connect() {
-            if let Ok((fs, tm, st)) = conn.query_row(
-                "SELECT file_size, total_messages, status FROM pst_meta WHERE pst_path = ?1",
+            if let Ok((fs, tm, im, st)) = conn.query_row(
+                "SELECT file_size, total_messages, indexed_messages, status FROM pst_meta WHERE pst_path = ?1",
                 [pst_path],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             ) {
                 file_size = fs;
                 total_messages = tm;
+                indexed_count = im;
                 status_opt = Some(st);
             }
-            indexed_count = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM messages WHERE pst_path = ?1",
-                    [pst_path],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
-            att_count = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM attachments WHERE pst_path = ?1",
-                    [pst_path],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            if indexed_count == 0 && status_opt.as_deref() != Some("indexing") {
+                indexed_count = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM messages WHERE pst_path = ?1",
+                        [pst_path],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+            }
+            if !actively_indexing && indexed_count == 0 {
+                att_count = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM attachments WHERE pst_path = ?1",
+                        [pst_path],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+            }
             folder_count = conn
                 .query_row(
                     "SELECT COUNT(*) FROM folders WHERE pst_path = ?1",

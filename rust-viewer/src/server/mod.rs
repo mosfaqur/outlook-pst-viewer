@@ -166,21 +166,28 @@ impl AppState {
         for dir in &self.config.get_search_dirs() {
             if let Ok(entries) = std::fs::read_dir(dir) {
                 for entry in entries.flatten() {
-                    let p = entry.path();
-                    let ext = p
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(|e| e.to_ascii_lowercase())
-                        .unwrap_or_default();
-                    if (ext == "pst" || ext == "ost")
-                        && !p.to_string_lossy().contains("Combined")
-                        && p.is_file()
+                    let fname_os = entry.file_name();
+                    let fname_str = fname_os.to_string_lossy();
+                    let lower = fname_str.to_ascii_lowercase();
+                    if (!lower.ends_with(".pst") && !lower.ends_with(".ost"))
+                        || fname_str.contains("Combined")
                     {
-                        let canon = std::fs::canonicalize(&p).unwrap_or(p);
-                        if seen.insert(canon.clone()) {
-                            let sz = std::fs::metadata(&canon).map(|m| m.len()).unwrap_or(0);
-                            candidates.push((canon, sz));
-                        }
+                        continue;
+                    }
+                    let Ok(ft) = entry.file_type() else {
+                        continue;
+                    };
+                    if !ft.is_file() && !ft.is_symlink() {
+                        continue;
+                    }
+                    let p = if ft.is_symlink() {
+                        std::fs::canonicalize(entry.path()).unwrap_or_else(|_| entry.path())
+                    } else {
+                        dir.join(&fname_os)
+                    };
+                    if seen.insert(p.clone()) {
+                        let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                        candidates.push((p, sz));
                     }
                 }
             }
@@ -714,7 +721,7 @@ async fn api_list_psts(State(state): State<AppState>) -> Response {
         };
         let enabled_set: HashSet<String> = enabled_list.iter().cloned().collect();
         let (active_opt, active_filename) = st.active_summary();
-        let counts_map = st.db.get_pst_counts_map();
+        let (counts_map, comb_count) = st.db.get_pst_counts_and_combined(COMBINED_ALIAS);
 
         let mut pst_files = Vec::new();
         let mut seen = HashSet::new();
@@ -723,12 +730,12 @@ async fn api_list_psts(State(state): State<AppState>) -> Response {
             if path_str == COMBINED_ALIAS || hidden.contains(path_str) {
                 continue;
             }
-            let canon = std::fs::canonicalize(path_str).unwrap_or_else(|_| PathBuf::from(path_str));
-            let key = canon.to_string_lossy().into_owned();
+            let key = path_str.clone();
             if seen.insert(key.clone()) {
-                let sz = std::fs::metadata(&canon).map(|m| m.len()).unwrap_or(0);
+                let p = Path::new(&key);
+                let sz = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
                 let is_enabled = enabled_set.contains(&key);
-                let filename = canon
+                let filename = p
                     .file_name()
                     .and_then(|s| s.to_str())
                     .unwrap_or("archive.pst")
@@ -753,59 +760,85 @@ async fn api_list_psts(State(state): State<AppState>) -> Response {
             }
         }
 
-        for dir in &st.config.get_search_dirs() {
-            if let Ok(entries) = std::fs::read_dir(dir) {
-                for entry in entries.flatten() {
-                    let p = entry.path();
-                    let ext = p
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(|e| e.to_ascii_lowercase())
-                        .unwrap_or_default();
-                    if ext != "pst" && ext != "ost" {
-                        continue;
+        // Scan configured search directories in parallel with a bounded deadline so one slow/offline
+        // network or cloud folder on Windows cannot block /api/psts into timing out.
+        let search_dirs = st.config.get_search_dirs();
+        if !search_dirs.is_empty() {
+            let (tx, rx) = std::sync::mpsc::channel::<Vec<(String, String, u64)>>();
+            let expected = search_dirs.len();
+            for dir in search_dirs {
+                let tx_dir = tx.clone();
+                std::thread::spawn(move || {
+                    let mut found = Vec::new();
+                    if let Ok(entries) = std::fs::read_dir(&dir) {
+                        for entry in entries.flatten() {
+                            let fname_os = entry.file_name();
+                            let fname_str = fname_os.to_string_lossy().into_owned();
+                            let lower = fname_str.to_ascii_lowercase();
+                            if !lower.ends_with(".pst") && !lower.ends_with(".ost") {
+                                continue;
+                            }
+                            let Ok(ft) = entry.file_type() else {
+                                continue;
+                            };
+                            if !ft.is_file() && !ft.is_symlink() {
+                                continue;
+                            }
+                            let p = if ft.is_symlink() {
+                                std::fs::canonicalize(entry.path()).unwrap_or_else(|_| entry.path())
+                            } else {
+                                dir.join(&fname_os)
+                            };
+                            let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                            found.push((p.to_string_lossy().into_owned(), fname_str, sz));
+                        }
                     }
-                    if !p.is_file() {
-                        continue;
+                    let _ = tx_dir.send(found);
+                });
+            }
+            drop(tx);
+
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2500);
+            for _ in 0..expected {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                match rx.recv_timeout(deadline - now) {
+                    Ok(found) => {
+                        for (key, filename, sz) in found {
+                            if hidden.contains(&key) {
+                                continue;
+                            }
+                            if seen.insert(key.clone()) {
+                                let is_enabled = enabled_set.contains(&key);
+                                let (indexed_messages, total_messages, index_status) = counts_map
+                                    .get(&key)
+                                    .cloned()
+                                    .unwrap_or((0, 0, "idle".to_string()));
+                                pst_files.push(PstListItem {
+                                    error: errors_map.get(&key).cloned(),
+                                    path: key,
+                                    filename,
+                                    size_bytes: sz,
+                                    formatted_size: format_size(sz),
+                                    is_active: is_enabled,
+                                    enabled: is_enabled,
+                                    indexed_messages,
+                                    total_messages,
+                                    index_status,
+                                    is_combined: None,
+                                });
+                            }
+                        }
                     }
-                    let canon = std::fs::canonicalize(&p).unwrap_or(p);
-                    let key = canon.to_string_lossy().into_owned();
-                    if hidden.contains(&key) {
-                        continue;
-                    }
-                    if seen.insert(key.clone()) {
-                        let sz = std::fs::metadata(&canon).map(|m| m.len()).unwrap_or(0);
-                        let is_enabled = enabled_set.contains(&key);
-                        let filename = canon
-                            .file_name()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("archive.pst")
-                            .to_string();
-                        let (indexed_messages, total_messages, index_status) = counts_map
-                            .get(&key)
-                            .cloned()
-                            .unwrap_or((0, 0, "idle".to_string()));
-                        pst_files.push(PstListItem {
-                            error: errors_map.get(&key).cloned(),
-                            path: key,
-                            filename,
-                            size_bytes: sz,
-                            formatted_size: format_size(sz),
-                            is_active: is_enabled,
-                            enabled: is_enabled,
-                            indexed_messages,
-                            total_messages,
-                            index_status,
-                            is_combined: None,
-                        });
-                    }
+                    Err(_) => break,
                 }
             }
         }
 
         pst_files.sort_by(|a, b| b.enabled.cmp(&a.enabled).then(b.size_bytes.cmp(&a.size_bytes)));
 
-        let comb_count = st.db.count_messages_for_pst(COMBINED_ALIAS);
         if comb_count > 0 && !hidden.contains(COMBINED_ALIAS) {
             let total_src: u64 = pst_files
                 .iter()

@@ -19,13 +19,13 @@ const API = {
   },
 
   async getStatus() {
-    const res = await this.fetchWithTimeout("/api/status", {}, 8000);
+    const res = await this.fetchWithTimeout("/api/status", {}, 15000);
     if (!res.ok) throw new Error("Failed to fetch status");
     return await res.json();
   },
 
   async getPSTs() {
-    const res = await this.fetchWithTimeout("/api/psts", {}, 10000);
+    const res = await this.fetchWithTimeout("/api/psts", {}, 25000);
     if (!res.ok) throw new Error("Failed to fetch PSTs");
     return await res.json();
   },
