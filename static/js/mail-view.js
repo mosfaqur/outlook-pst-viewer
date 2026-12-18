@@ -4,6 +4,7 @@
 
 const MailView = {
   currentFolder: null,
+  currentPstPath: null,
   currentPage: 1,
   pageSize: 50,
   totalPages: 1,
@@ -72,6 +73,7 @@ const MailView = {
 
   isGlobalSearch: false,
   previousFolderBeforeSearch: null,
+  previousPstBeforeSearch: null,
   _detailRequestSeq: 0,
 
   resetState() {
@@ -79,6 +81,7 @@ const MailView = {
     this.searchQuery = "";
     this.previousFolderBeforeSearch = null;
     this.currentFolder = null;
+    this.currentPstPath = null;
     this.currentPage = 1;
     this.filterType = "all";
     this.messages = [];
@@ -94,13 +97,14 @@ const MailView = {
     this.clearReadingPane();
   },
 
-  async selectFolder(folderPath, folderName = null, autoSelectFirst = true) {
+  async selectFolder(folderPath, folderName = null, autoSelectFirst = true, pstPath = null) {
     this.isGlobalSearch = false;
     this.searchQuery = "";
     const searchInput = document.getElementById("global-search-input");
     if (searchInput) searchInput.value = "";
 
     this.currentFolder = folderPath;
+    this.currentPstPath = pstPath;
     this.currentPage = 1;
     this.selectedMessage = null;
     this.selectedMessageDetail = null;
@@ -114,14 +118,14 @@ const MailView = {
     await this.loadMessages(autoSelectFirst);
   },
 
-  async openSpecificMessage(folderPath, msgIndex) {
+  async openSpecificMessage(folderPath, msgIndex, pstPath = null) {
     App.switchView("mail");
-    await this.selectFolder(folderPath, folderPath.split("/").pop(), false);
+    await this.selectFolder(folderPath, folderPath.split("/").pop(), false, pstPath);
     this._detailRequestSeq++;
     const reqId = this._detailRequestSeq;
     this.renderReadingPaneLoading();
     try {
-      const detail = await API.getMessageDetail(folderPath, msgIndex);
+      const detail = await API.getMessageDetail(folderPath, msgIndex, pstPath);
       if (reqId !== this._detailRequestSeq) return;
       this.selectedMessage = detail;
       this.selectedMessageDetail = detail;
@@ -150,6 +154,7 @@ const MailView = {
 
     if (!this.isGlobalSearch && this.currentFolder) {
       this.previousFolderBeforeSearch = this.currentFolder;
+      this.previousPstBeforeSearch = this.currentPstPath;
     }
     this.isGlobalSearch = true;
     this.searchQuery = query.trim();
@@ -222,7 +227,7 @@ const MailView = {
     if (searchInput) searchInput.value = "";
 
     const targetFolder = this.previousFolderBeforeSearch || "Top of Outlook data file/Archive";
-    this.selectFolder(targetFolder, targetFolder.split("/").pop());
+    this.selectFolder(targetFolder, targetFolder.split("/").pop(), true, this.previousPstBeforeSearch || null);
   },
 
   async loadMessages(autoSelectFirst = true) {
@@ -246,6 +251,7 @@ const MailView = {
     try {
       const data = await API.getMessages({
         folderPath: this.currentFolder,
+        pstPath: this.currentPstPath,
         page: this.currentPage,
         pageSize: this.pageSize,
         sortBy: this.sortBy,
@@ -311,6 +317,9 @@ const MailView = {
       const initials = this.getInitials(msg.sender_name || msg.sender_email || "OL");
       const formattedDate = this.formatSmartDate(msg.timestamp, msg.date_str);
       const folderBadge = (this.isGlobalSearch && msg.folder_path) ? msg.folder_path.split("/").pop() : "";
+      const pstBadge = (this.isGlobalSearch && (App.enabledCount > 1) && msg.pst_path)
+        ? msg.pst_path.split(/[\\/]/).pop().replace(/\.(pst|ost)$/i, "")
+        : "";
 
       const displaySubject = (this.isGlobalSearch && msg.match_subject) ? msg.match_subject : this.escapeHtml(msg.subject || '(No Subject)');
       const displaySnippet = (this.isGlobalSearch && msg.match_snippet) ? msg.match_snippet : this.escapeHtml(msg.snippet || '');
@@ -327,6 +336,7 @@ const MailView = {
             <span class="mail-item-date">${formattedDate}</span>
           </div>
           <div class="mail-item-subject" title="${this.escapeHtml(msg.subject || '(No Subject)')}">
+            ${pstBadge ? `<span class="recipient-chip" style="font-size: 10px; padding: 1px 4px; color: var(--reading-meta-label); margin-right: 4px;">${this.escapeHtml(pstBadge)}</span>` : ''}
             ${folderBadge ? `<span class="recipient-chip" style="font-size: 10px; padding: 1px 4px; color: var(--accent-blue); margin-right: 4px;">${this.escapeHtml(folderBadge)}</span>` : ''}
             ${displaySubject}
           </div>
@@ -427,14 +437,14 @@ const MailView = {
     if (!msg.is_read) {
       msg.is_read = true;
       if (this.selectedMsgDom) this.selectedMsgDom.classList.remove("unread");
-      API.toggleRead(msg.folder_path, msg.msg_index, true).catch(() => {});
+      API.toggleRead(msg.folder_path, msg.msg_index, true, msg.pst_path || this.currentPstPath).catch(() => {});
     }
 
     // Render loading state in reading pane
     this.renderReadingPaneLoading();
 
     try {
-      const detail = await API.getMessageDetail(msg.folder_path, msg.msg_index);
+      const detail = await API.getMessageDetail(msg.folder_path, msg.msg_index, msg.pst_path || this.currentPstPath);
       if (reqId !== this._detailRequestSeq) return;
       this.selectedMessageDetail = detail;
       this.renderReadingPane(detail);
@@ -511,7 +521,7 @@ const MailView = {
               Attachments (${nonInline.length})
             </span>
             ${nonInline.length > 1 ? `
-              <a href="/api/attachments/zip?folder_path=${encodeURIComponent(detail.folder_path)}&msg_index=${detail.msg_index}" class="btn-secondary" style="padding: 2px 8px; font-size: 11px; text-decoration: none; color: inherit;">
+              <a href="/api/attachments/zip?folder_path=${encodeURIComponent(detail.folder_path)}&msg_index=${detail.msg_index}${detail.pst_path ? '&pst_path=' + encodeURIComponent(detail.pst_path) : ''}" class="btn-secondary" style="padding: 2px 8px; font-size: 11px; text-decoration: none; color: inherit;">
                 Download All (.ZIP)
               </a>
             ` : ''}
@@ -713,9 +723,13 @@ const MailView = {
       `;
     } else if (isOfficeDoc) {
       const officeTypeLabel = isDoc ? "Word Document" : (isPpt ? "PowerPoint Presentation" : (isVisio ? "Visio Drawing" : "Excel Spreadsheet"));
-      const renderPdfUrl = rawUrl.replace("/api/attachment?", "/api/attachment/render-pdf?");
+      const useHtmlPreview = (typeof App !== "undefined" && App.officePreviewMode === "html");
+      const previewEndpoint = useHtmlPreview
+        ? rawUrl.replace("/api/attachment?", "/api/attachment/preview-html?")
+        : `${rawUrl.replace("/api/attachment?", "/api/attachment/render-pdf?")}#toolbar=1&navpanes=1`;
+      const sandboxAttr = useHtmlPreview ? 'sandbox="allow-same-origin"' : '';
       if (newTabBtn) {
-        newTabBtn.href = renderPdfUrl;
+        newTabBtn.href = previewEndpoint;
       }
       if (hintEl) {
         hintEl.textContent = `${officeTypeLabel} rendered for preview. Click 'Open in New Tab' for full-screen mode.`;
@@ -727,7 +741,7 @@ const MailView = {
             <div style="font-size: 15px; font-weight: 600; margin-bottom: 6px;">Rendering ${officeTypeLabel}...</div>
             <div style="font-size: 12px; color: #a19f9d;">Preparing in-browser view for ${this.escapeHtml(filename)}</div>
           </div>
-          <iframe id="office-preview-iframe" src="${renderPdfUrl}#toolbar=1&navpanes=1" style="width: 100%; height: 100%; border: none; background: #525659;" title="${this.escapeHtml(filename)}" onload="const s=document.getElementById('office-preview-spinner'); if(s) s.style.display='none';"></iframe>
+          <iframe id="office-preview-iframe" ${sandboxAttr} src="${previewEndpoint}" style="width: 100%; height: 100%; border: none; background: ${useHtmlPreview ? '#ffffff' : '#525659'};" title="${this.escapeHtml(filename)}" onload="const s=document.getElementById('office-preview-spinner'); if(s) s.style.display='none';"></iframe>
         </div>
       `;
     } else if (isAudio) {
@@ -830,7 +844,9 @@ const MailView = {
 
   downloadEML() {
     if (!this.selectedMessage) return;
-    const url = `/api/messages/eml?folder_path=${encodeURIComponent(this.selectedMessage.folder_path)}&msg_index=${this.selectedMessage.msg_index}`;
+    const pstQ = (this.selectedMessageDetail?.pst_path || this.selectedMessage.pst_path || this.currentPstPath);
+    const pstSuffix = pstQ ? `&pst_path=${encodeURIComponent(pstQ)}` : '';
+    const url = `/api/messages/eml?folder_path=${encodeURIComponent(this.selectedMessage.folder_path)}&msg_index=${this.selectedMessage.msg_index}${pstSuffix}`;
     window.location.href = url;
   },
 
@@ -1110,7 +1126,7 @@ const MailView = {
     }
 
     try {
-      await API.toggleRead(msg.folder_path, msg.msg_index, newState);
+      await API.toggleRead(msg.folder_path, msg.msg_index, newState, msg.pst_path || this.currentPstPath);
     } catch (e) {
       console.error(e);
     }
@@ -1132,7 +1148,7 @@ const MailView = {
       }
     }
     try {
-      await API.toggleFlag(msg.folder_path, msg.msg_index, newState);
+      await API.toggleFlag(msg.folder_path, msg.msg_index, newState, msg.pst_path || this.currentPstPath);
     } catch (e) {
       console.error(e);
     }

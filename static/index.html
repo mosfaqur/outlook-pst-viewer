@@ -339,23 +339,40 @@
 
   <!-- Modal: PST Selector & Uploader -->
   <div id="pst-selector-modal" class="modal-backdrop" style="display: none;">
-    <div class="modal-window">
+    <div class="modal-window" style="max-width: 720px;">
       <div class="modal-header">
-        <h2 class="modal-title">Select or Upload Outlook Data File (.PST)</h2>
+        <h2 class="modal-title">Select &amp; Manage Outlook Data Files (.PST / .OST)</h2>
         <button class="modal-close-btn">&times;</button>
       </div>
       <div class="modal-body">
         <p style="font-size: 13px; color: var(--reading-meta-label); margin-bottom: 14px;">
-          Select a PST file from the server or upload a new one to browse emails, calendar, contacts, and attachments.
+          Select one or multiple PST/OST files and toggle them <strong>Enabled</strong> or <strong>Disabled</strong> independently. Enabled files appear together in your mailbox, search, calendar, contacts, and attachments.
         </p>
+
+        <div id="native-browse-pst-row" style="display: none; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color);">
+          <button class="btn-primary" style="width: 100%; padding: 9px 14px;" onclick="App.browseNativePST()">
+            + Browse &amp; Add .PST / .OST Files...
+          </button>
+          <div style="font-size: 11px; color: var(--reading-meta-label); margin-top: 6px; text-align: center;">
+            Hold Ctrl/Shift to select multiple files directly from disk (or drag &amp; drop files onto this window).
+          </div>
+        </div>
+
+        <div id="pst-bulk-bar" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; flex-wrap: wrap;">
+          <span id="pst-selection-summary" style="font-size: 12px; font-weight: 600; color: var(--reading-meta-label);">0 enabled</span>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <button id="btn-pst-enable-all" class="btn-secondary" style="font-size: 12px; padding: 4px 10px;" onclick="App.setAllPSTsEnabled(true)">Enable All</button>
+            <button id="btn-pst-disable-all" class="btn-secondary" style="font-size: 12px; padding: 4px 10px;" onclick="App.setAllPSTsEnabled(false)">Disable All</button>
+          </div>
+        </div>
 
         <div id="pst-files-list" style="margin-bottom: 20px;">
           <!-- Loaded dynamically -->
         </div>
 
         <div style="border-top: 1px solid var(--border-color); padding-top: 16px;">
-          <h3 style="font-size: 14px; font-weight: 600; margin-bottom: 8px;">Upload New .PST File</h3>
-          <input type="file" id="pst-upload-input" accept=".pst,.ost" style="display: block; font-size: 13px; margin-bottom: 10px;">
+          <h3 style="font-size: 14px; font-weight: 600; margin-bottom: 8px;">Upload New .PST / .OST File</h3>
+          <input type="file" id="pst-upload-input" accept=".pst,.ost" multiple style="display: block; font-size: 13px; margin-bottom: 10px;">
           <div id="upload-progress-box" style="display: none; margin-top: 10px;">
             <div id="upload-progress-text" style="font-size: 12px; margin-bottom: 4px;">Uploading: 0%</div>
             <div class="storage-bar-bg">
@@ -365,7 +382,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn-secondary modal-close-btn">Close</button>
+        <button class="btn-primary modal-close-btn" onclick="document.getElementById('pst-selector-modal').style.display='none'">Done</button>
       </div>
     </div>
   </div>
@@ -443,11 +460,11 @@
   <div id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="/static/js/api.js?v=3"></script>
-  <script src="/static/js/mail-view.js?v=3"></script>
-  <script src="/static/js/calendar-view.js?v=3"></script>
-  <script src="/static/js/contacts-view.js?v=3"></script>
-  <script src="/static/js/files-view.js?v=3"></script>
-  <script src="/static/js/app.js?v=3"></script>
+  <script src="/static/js/api.js?v=6"></script>
+  <script src="/static/js/mail-view.js?v=6"></script>
+  <script src="/static/js/calendar-view.js?v=5"></script>
+  <script src="/static/js/contacts-view.js?v=5"></script>
+  <script src="/static/js/files-view.js?v=5"></script>
+  <script src="/static/js/app.js?v=7"></script>
 </body>
 </html>

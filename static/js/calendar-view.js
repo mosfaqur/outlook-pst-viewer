@@ -136,7 +136,7 @@ const CalendarView = {
       `;
 
       card.querySelector(".open-event-btn")?.addEventListener("click", () => {
-        this.openEventDetail(evt.folder_path, evt.msg_index);
+        this.openEventDetail(evt.folder_path, evt.msg_index, evt.pst_path || null);
       });
       container.appendChild(card);
     });
@@ -174,8 +174,8 @@ const CalendarView = {
     }
   },
 
-  async openEventDetail(folderPath, msgIndex) {
-    await MailView.openSpecificMessage(folderPath, msgIndex);
+  async openEventDetail(folderPath, msgIndex, pstPath = null) {
+    await MailView.openSpecificMessage(folderPath, msgIndex, pstPath);
   },
 
   escapeHtml(str) {

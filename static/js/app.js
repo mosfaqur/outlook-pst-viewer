@@ -7,8 +7,13 @@ const App = {
   foldersTree: [],
   activePST: null,
   activeFilename: null,
+  enabledPSTs: [],
+  enabledCount: 0,
+  cachedPSTList: [],
   statusPollTimer: null,
   theme: "light",
+  officePreviewMode: "pdf",
+  nativeGui: false,
 
   async init() {
     this.initTheme();
@@ -96,8 +101,8 @@ const App = {
     const uploadInput = document.getElementById("pst-upload-input");
     if (uploadInput) {
       uploadInput.addEventListener("change", (e) => {
-        const file = e.target.files[0];
-        if (file) this.handlePSTUpload(file);
+        const files = Array.from(e.target.files || []);
+        if (files.length > 0) this.handlePSTUploads(files);
       });
     }
 
@@ -171,12 +176,28 @@ const App = {
   async checkStatusAndLoad() {
     try {
       const statusData = await API.getStatus();
+      if (statusData.office_preview_mode) {
+        this.officePreviewMode = statusData.office_preview_mode;
+      }
+      this.nativeGui = Boolean(statusData.native_gui);
+      this.enabledPSTs = statusData.enabled_psts || [];
+      this.enabledCount = statusData.enabled_count ?? this.enabledPSTs.length;
+      const nativeBrowseRow = document.getElementById("native-browse-pst-row");
+      if (nativeBrowseRow) {
+        nativeBrowseRow.style.display = this.nativeGui ? "block" : "none";
+      }
       if (statusData.has_pst) {
         this.activePST = statusData.active_pst;
         this.activeFilename = statusData.active_filename;
-        this.updatePSTBadge(statusData.active_filename, statusData.stats?.file_size);
+        this.updatePSTBadge(statusData.active_filename, statusData.stats?.file_size, this.enabledCount);
         await this.loadFolderTree();
       } else {
+        this.activePST = null;
+        this.activeFilename = null;
+        this.updatePSTBadge("No PST Active (Click to Select)", 0, 0);
+        this.foldersTree = [];
+        this.renderFolderTree();
+        MailView.resetState();
         this.openPSTModal();
       }
     } catch (e) {
@@ -226,16 +247,19 @@ const App = {
     }, 2000);
   },
 
-  updatePSTBadge(filename, sizeBytes) {
+  updatePSTBadge(filename, sizeBytes, enabledCount = 1) {
     const badge = document.getElementById("btn-pst-selector");
     if (badge) {
       const sizeStr = sizeBytes ? ` (${this.formatBytes(sizeBytes)})` : "";
+      const label = enabledCount === 0
+        ? "No PST Enabled"
+        : (filename || "Select PST") + sizeStr;
       badge.innerHTML = `
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
           <polyline points="14 2 14 8 20 8"></polyline>
         </svg>
-        <span>${filename || 'Select PST'}${sizeStr}</span>
+        <span>${this.escapeHtml(label)}</span>
       `;
     }
   },
@@ -249,7 +273,12 @@ const App = {
       // Automatically select default folder (Sent Items, Inbox, or Archive)
       const defaultFolder = this.findBestDefaultFolder(this.foldersTree);
       if (defaultFolder) {
-        await MailView.selectFolder(defaultFolder.path, defaultFolder.name);
+        await MailView.selectFolder(defaultFolder.path, defaultFolder.name, true, defaultFolder.pst_path || null);
+      } else {
+        const titleEl = document.getElementById("current-folder-title");
+        if (titleEl) titleEl.textContent = this.enabledCount === 0 ? "No PST Enabled" : "No Folders";
+        const countEl = document.getElementById("current-folder-count");
+        if (countEl) countEl.textContent = "0 messages";
       }
     } catch (e) {
       console.error("Error loading folder tree:", e);
@@ -303,16 +332,29 @@ const App = {
       container.appendChild(favHeader);
 
       favorites.forEach(f => {
-        const itemEl = this.createFolderItemElement(f, false, 0);
+        const srcTag = (this.enabledCount > 1 && f.pst_path)
+          ? f.pst_path.split(/[\\/]/).pop().replace(/\.(pst|ost)$/i, "")
+          : null;
+        const itemEl = this.createFolderItemElement(f, false, 0, srcTag);
         container.appendChild(itemEl);
       });
+    }
+
+    if (this.foldersTree.length === 0) {
+      container.innerHTML = `
+        <div style="padding: 18px 12px; text-align: center; color: var(--reading-meta-label); font-size: 12px;">
+          <div style="margin-bottom: 10px;">No PST/OST archive enabled.</div>
+          <button class="btn-primary" style="font-size: 12px; padding: 6px 12px;" onclick="App.openPSTModal()">Select PST Files</button>
+        </div>
+      `;
+      return;
     }
 
     // Folders Tree Hierarchy
     const allHeader = document.createElement("div");
     allHeader.className = "folder-section-title";
     allHeader.style.marginTop = "12px";
-    allHeader.textContent = "Folders";
+    allHeader.textContent = this.enabledCount > 1 ? "Mailboxes" : "Folders";
     container.appendChild(allHeader);
 
     this.foldersTree.forEach(node => {
@@ -329,7 +371,7 @@ const App = {
       const subContainer = document.createElement("div");
       subContainer.className = "folder-sub-tree";
       // Auto expand top levels
-      const isExpanded = depth < 1 || node.name.includes("Top of Outlook");
+      const isExpanded = depth < 1 || node.type === "mailbox" || node.name.includes("Top of Outlook");
       subContainer.style.display = isExpanded ? "block" : "none";
 
       node.children.forEach(child => {
@@ -351,13 +393,17 @@ const App = {
     }
   },
 
-  createFolderItemElement(folder, hasChildren, depth) {
+  createFolderItemElement(folder, hasChildren, depth, sourceLabel = null) {
     const item = document.createElement("div");
     item.className = "folder-item";
     item.style.paddingLeft = `${10 + (depth * 14)}px`;
     item.dataset.path = folder.path;
+    if (folder.pst_path) {
+      item.dataset.pstPath = folder.pst_path;
+    }
 
     const iconSvg = this.getFolderIconSvg(folder.type, folder.name);
+    const displayLabel = sourceLabel ? `${folder.name} (${sourceLabel})` : folder.name;
 
     item.innerHTML = `
       ${hasChildren ? `
@@ -368,7 +414,7 @@ const App = {
         </span>
       ` : `<span style="width: 18px; height: 18px; margin-right: 2px;"></span>`}
       <span class="folder-icon">${iconSvg}</span>
-      <span class="folder-name" title="${this.escapeHtml(folder.name)}">${this.escapeHtml(folder.name)}</span>
+      <span class="folder-name" title="${this.escapeHtml(displayLabel)}">${this.escapeHtml(displayLabel)}</span>
       ${folder.message_count > 0 ? `
         <span class="folder-count-badge">${folder.message_count.toLocaleString()}</span>
       ` : ''}
@@ -378,7 +424,7 @@ const App = {
       document.querySelectorAll(".folder-item").forEach(f => f.classList.remove("active"));
       item.classList.add("active");
       this.switchView("mail");
-      MailView.selectFolder(folder.path, folder.name);
+      MailView.selectFolder(folder.path, displayLabel, true, folder.pst_path || null);
     });
 
     return item;
@@ -400,13 +446,26 @@ const App = {
 
     listContainer.innerHTML = `<div style="text-align: center; padding: 20px;">Scanning for PST files...</div>`;
     modal.style.display = "flex";
+    await this.refreshPSTModalList();
+  },
+
+  async refreshPSTModalList() {
+    const listContainer = document.getElementById("pst-files-list");
+    const summaryEl = document.getElementById("pst-selection-summary");
+    if (!listContainer) return;
 
     try {
       const data = await API.getPSTs();
+      this.cachedPSTList = data.psts || [];
+      const enabledCount = data.enabled_count ?? this.cachedPSTList.filter(p => p.enabled).length;
+      if (summaryEl) {
+        summaryEl.textContent = `${enabledCount} of ${this.cachedPSTList.length} file${this.cachedPSTList.length === 1 ? '' : 's'} enabled`;
+      }
+
       if (!data.psts || data.psts.length === 0) {
         listContainer.innerHTML = `
           <div style="text-align: center; padding: 20px; color: var(--mail-snippet-text);">
-            No .pst files found in directory. Please upload a .pst file below.
+            No .pst or .ost files found yet. Use <strong>Browse &amp; Add</strong> above or upload a file below.
           </div>
         `;
         return;
@@ -414,39 +473,177 @@ const App = {
 
       listContainer.innerHTML = "";
       data.psts.forEach(pst => {
+        const isEnabled = Boolean(pst.enabled ?? pst.is_active);
         const row = document.createElement("div");
         row.style.display = "flex";
         row.style.alignItems = "center";
         row.style.justifyContent = "space-between";
-        row.style.padding = "12px 14px";
-        row.style.border = "1px solid var(--border-color)";
+        row.style.gap = "12px";
+        row.style.padding = "10px 14px";
+        row.style.border = `1px solid ${pst.error ? '#d13438' : (isEnabled ? 'var(--accent-blue)' : 'var(--border-color)')}`;
         row.style.borderRadius = "6px";
         row.style.marginBottom = "8px";
-        row.style.background = pst.is_active ? "var(--accent-blue-light)" : "var(--card-bg)";
+        row.style.background = isEnabled ? "var(--accent-blue-light)" : "var(--card-bg)";
+        row.style.opacity = isEnabled ? "1" : "0.82";
+
+        const indexedInfo = pst.indexed_messages > 0
+          ? ` &bull; ${pst.indexed_messages.toLocaleString()} indexed msgs`
+          : "";
 
         row.innerHTML = `
-          <div>
-            <div style="font-weight: 600; color: var(--reading-text); font-size: 14px;">${this.escapeHtml(pst.filename)}</div>
-            <div style="font-size: 12px; color: var(--reading-meta-label); margin-top: 2px;">Size: ${this.escapeHtml(pst.formatted_size)} &bull; ${this.escapeHtml(pst.path)}</div>
+          <div style="display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1;">
+            <label class="pst-switch" title="${isEnabled ? 'Disable this PST' : 'Enable this PST'}">
+              <input type="checkbox" class="pst-toggle-input" ${isEnabled ? 'checked' : ''}>
+              <span class="pst-slider"></span>
+            </label>
+            <div style="min-width: 0; flex: 1;">
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span style="font-weight: 600; color: var(--reading-text); font-size: 13.5px; word-break: break-all;">${this.escapeHtml(pst.filename)}</span>
+                <span class="pst-status-pill ${isEnabled ? 'enabled' : 'disabled'}">${isEnabled ? 'Enabled' : 'Disabled'}</span>
+              </div>
+              <div style="font-size: 11.5px; color: var(--reading-meta-label); margin-top: 2px; word-break: break-all;">
+                ${this.escapeHtml(pst.formatted_size)}${indexedInfo} &bull; ${this.escapeHtml(pst.path)}
+              </div>
+              ${pst.error ? `<div style="font-size: 11.5px; color: #d13438; margin-top: 4px; word-break: break-word;">${this.escapeHtml(pst.error)}</div>` : ''}
+            </div>
           </div>
-          <div class="pst-action-slot"></div>
+          <div class="pst-action-slot" style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;"></div>
         `;
+
+        const toggleInput = row.querySelector(".pst-toggle-input");
+        toggleInput?.addEventListener("change", async (e) => {
+          const targetChecked = e.target.checked;
+          toggleInput.disabled = true;
+          await this.togglePSTFile(pst.path, targetChecked, toggleInput);
+          toggleInput.disabled = false;
+        });
+
         const slot = row.querySelector(".pst-action-slot");
-        if (pst.is_active) {
-          slot.innerHTML = `<span style="font-size: 12px; font-weight: 600; color: var(--accent-blue);">Active File</span>`;
-        } else {
-          const openBtn = document.createElement("button");
-          openBtn.className = "btn-primary";
-          openBtn.style.fontSize = "12px";
-          openBtn.style.padding = "4px 12px";
-          openBtn.textContent = "Open PST";
-          openBtn.addEventListener("click", () => this.selectPSTFile(pst.path));
-          slot.appendChild(openBtn);
-        }
+        const onlyBtn = document.createElement("button");
+        onlyBtn.className = "btn-secondary";
+        onlyBtn.style.fontSize = "11.5px";
+        onlyBtn.style.padding = "4px 10px";
+        onlyBtn.title = "Enable only this PST";
+        onlyBtn.textContent = "Only";
+        onlyBtn.addEventListener("click", () => this.selectPSTFile(pst.path));
+        slot.appendChild(onlyBtn);
+
+        const removeBtn = document.createElement("button");
+        removeBtn.className = "btn-secondary";
+        removeBtn.style.fontSize = "12px";
+        removeBtn.style.padding = "4px 8px";
+        removeBtn.title = "Remove from list";
+        removeBtn.innerHTML = "&times;";
+        removeBtn.addEventListener("click", () => this.removePSTFromList(pst.path));
+        slot.appendChild(removeBtn);
+
         listContainer.appendChild(row);
       });
     } catch (e) {
-      listContainer.innerHTML = `<div style="color: #d13438; padding: 20px;">Error: ${this.escapeHtml(e.message)}</div>`;
+      listContainer.innerHTML = `
+        <div style="color: #d13438; padding: 20px; text-align: center;">
+          <div style="margin-bottom: 10px;">Error: ${this.escapeHtml(e.message || "Failed to scan PST files")}</div>
+          <button class="btn-secondary" style="font-size: 12px; padding: 5px 12px;" onclick="App.refreshPSTModalList()">Retry Scan</button>
+        </div>
+      `;
+    }
+  },
+
+  async refreshActiveViewsAfterPSTChange() {
+    MailView.resetState();
+    await this.checkStatusAndLoadKeepingModal();
+    if (this.currentView === "calendar") CalendarView.init();
+    else if (this.currentView === "contacts") ContactsView.init();
+    else if (this.currentView === "files") FilesView.init();
+  },
+
+  async checkStatusAndLoadKeepingModal() {
+    try {
+      const statusData = await API.getStatus();
+      if (statusData.office_preview_mode) {
+        this.officePreviewMode = statusData.office_preview_mode;
+      }
+      this.nativeGui = Boolean(statusData.native_gui);
+      this.enabledPSTs = statusData.enabled_psts || [];
+      this.enabledCount = statusData.enabled_count ?? this.enabledPSTs.length;
+      if (statusData.has_pst) {
+        this.activePST = statusData.active_pst;
+        this.activeFilename = statusData.active_filename;
+        this.updatePSTBadge(statusData.active_filename, statusData.stats?.file_size, this.enabledCount);
+        await this.loadFolderTree();
+      } else {
+        this.activePST = null;
+        this.activeFilename = null;
+        this.updatePSTBadge("No PST Active (Click to Select)", 0, 0);
+        this.foldersTree = [];
+        this.renderFolderTree();
+      }
+    } catch (e) {
+      console.error("Error refreshing PST views:", e);
+    }
+  },
+
+  async togglePSTFile(pstPath, enabled, inputEl = null) {
+    try {
+      this.showToast(enabled ? "Enabling PST..." : "Disabling PST...");
+      await API.togglePST(pstPath, enabled);
+      await this.refreshPSTModalList();
+      await this.refreshActiveViewsAfterPSTChange();
+      this.showToast(enabled ? "PST enabled!" : "PST disabled");
+    } catch (e) {
+      if (inputEl) inputEl.checked = !enabled;
+      const msg = (e && e.message) ? e.message : String(e);
+      alert(msg.toLowerCase().startsWith("failed to open") ? msg : "Failed to toggle PST: " + msg);
+      await this.refreshPSTModalList();
+    }
+  },
+
+  async setAllPSTsEnabled(enableAll) {
+    try {
+      if (!enableAll) {
+        await API.setPSTSelection([]);
+        this.showToast("All PST files disabled");
+      } else {
+        const paths = (this.cachedPSTList || []).map(p => p.path);
+        const res = await API.setPSTSelection(paths);
+        if (res.errors && res.errors.length > 0) {
+          alert("Some PST files could not be opened:\n\n" + res.errors.join("\n"));
+        } else {
+          this.showToast(`Enabled ${res.enabled_count} PST file(s)`);
+        }
+      }
+      await this.refreshPSTModalList();
+      await this.refreshActiveViewsAfterPSTChange();
+    } catch (e) {
+      alert("Failed to update selection: " + (e.message || e));
+    }
+  },
+
+  async removePSTFromList(pstPath) {
+    try {
+      await API.removePST(pstPath);
+      await this.refreshPSTModalList();
+      await this.refreshActiveViewsAfterPSTChange();
+      this.showToast("Removed from list");
+    } catch (e) {
+      alert("Failed to remove PST: " + (e.message || e));
+    }
+  },
+
+  async browseNativePST() {
+    try {
+      const res = await API.browseLocalPST();
+      if (res.cancelled) return;
+      if (res.errors && res.errors.length > 0) {
+        alert("Some selected files had errors:\n\n" + res.errors.join("\n"));
+      }
+      await this.refreshPSTModalList();
+      await this.refreshActiveViewsAfterPSTChange();
+      this.showToast(`Added ${(res.added || []).length || 1} PST file(s)!`);
+    } catch (e) {
+      const msg = (e && e.message) ? e.message : String(e);
+      alert(msg.toLowerCase().startsWith("failed to open") ? msg : "Failed to open PST: " + msg);
+      await this.refreshPSTModalList();
     }
   },
 
@@ -459,11 +656,20 @@ const App = {
       await this.checkStatusAndLoad();
       this.showToast("PST opened successfully!");
     } catch (e) {
-      alert("Failed to open PST: " + e.message);
+      const msg = (e && e.message) ? e.message : String(e);
+      alert(msg.toLowerCase().startsWith("failed to open") ? msg : "Failed to open PST: " + msg);
     }
   },
 
-  async handlePSTUpload(file) {
+  async handlePSTUploads(files) {
+    for (const file of files) {
+      await this.handlePSTUpload(file, true);
+    }
+    await this.refreshPSTModalList();
+    await this.refreshActiveViewsAfterPSTChange();
+  },
+
+  async handlePSTUpload(file, keepModalOpen = false) {
     const progressContainer = document.getElementById("upload-progress-box");
     const progressFill = document.getElementById("upload-progress-fill");
     const progressText = document.getElementById("upload-progress-text");
@@ -477,10 +683,12 @@ const App = {
         if (progressText) progressText.textContent = `Uploading: ${Math.round(percent)}%`;
       });
 
-      this.showToast("PST uploaded and initialized!");
-      document.getElementById("pst-selector-modal").style.display = "none";
-      MailView.resetState();
-      await this.checkStatusAndLoad();
+      this.showToast("PST uploaded and enabled!");
+      if (!keepModalOpen) {
+        document.getElementById("pst-selector-modal").style.display = "none";
+        MailView.resetState();
+        await this.checkStatusAndLoad();
+      }
     } catch (e) {
       alert("Upload failed: " + e.message);
     } finally {
@@ -516,6 +724,9 @@ const App = {
     const lt = (type || "").toLowerCase();
     const ln = (name || "").toLowerCase();
 
+    if (lt === "mailbox") {
+      return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>`;
+    }
     if (lt === "inbox" || ln.includes("inbox")) {
       return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path></svg>`;
     }

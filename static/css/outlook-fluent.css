@@ -1500,3 +1500,57 @@ html, body {
   user-select: none;
 }
 
+
+/* Multi-PST Enable / Disable Toggle Switch */
+.pst-switch {
+  position: relative;
+  display: inline-block;
+  width: 38px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.pst-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.pst-slider {
+  position: absolute;
+  cursor: pointer;
+  inset: 0;
+  background-color: var(--chip-border);
+  transition: 0.18s;
+  border-radius: 20px;
+}
+.pst-slider::before {
+  position: absolute;
+  content: "";
+  height: 14px;
+  width: 14px;
+  left: 3px;
+  bottom: 3px;
+  background-color: #ffffff;
+  transition: 0.18s;
+  border-radius: 50%;
+}
+.pst-switch input:checked + .pst-slider {
+  background-color: var(--accent-blue);
+}
+.pst-switch input:checked + .pst-slider::before {
+  transform: translateX(18px);
+}
+.pst-status-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.pst-status-pill.enabled {
+  background: rgba(16, 124, 16, 0.14);
+  color: #107c10;
+}
+.pst-status-pill.disabled {
+  background: var(--chip-bg);
+  color: var(--reading-meta-label);
+}

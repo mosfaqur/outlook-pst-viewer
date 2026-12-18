@@ -141,7 +141,7 @@ const FilesView = {
       `;
 
       tr.querySelector(".file-preview-btn")?.addEventListener("click", () => this.openPreview(idx));
-      tr.querySelector(".file-goto-btn")?.addEventListener("click", () => this.jumpToEmail(att.folder_path, att.msg_index));
+      tr.querySelector(".file-goto-btn")?.addEventListener("click", () => this.jumpToEmail(att.folder_path, att.msg_index, att.pst_path || null));
       tableBody.appendChild(tr);
     });
 
@@ -186,8 +186,8 @@ const FilesView = {
     MailView.previewAttachment(att.preview_url, att.filename, att.extension, att.formatted_size, att.download_url);
   },
 
-  async jumpToEmail(folderPath, msgIndex) {
-    await MailView.openSpecificMessage(folderPath, msgIndex);
+  async jumpToEmail(folderPath, msgIndex, pstPath = null) {
+    await MailView.openSpecificMessage(folderPath, msgIndex, pstPath);
   },
 
   escapeHtml(str) {

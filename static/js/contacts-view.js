@@ -126,7 +126,7 @@ const ContactsView = {
       `;
 
       card.querySelector(".view-contact-btn")?.addEventListener("click", () => {
-        this.viewContactCard(contact.folder_path, contact.msg_index);
+        this.viewContactCard(contact.folder_path, contact.msg_index, contact.pst_path || null);
       });
       container.appendChild(card);
     });
@@ -164,8 +164,8 @@ const ContactsView = {
     }
   },
 
-  async viewContactCard(folderPath, msgIndex) {
-    await MailView.openSpecificMessage(folderPath, msgIndex);
+  async viewContactCard(folderPath, msgIndex, pstPath = null) {
+    await MailView.openSpecificMessage(folderPath, msgIndex, pstPath);
   },
 
   escapeHtml(str) {

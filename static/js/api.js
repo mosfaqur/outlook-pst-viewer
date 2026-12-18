@@ -3,14 +3,29 @@
  */
 
 const API = {
+  async fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal, cache: "no-store" });
+    } catch (e) {
+      if (e && e.name === "AbortError") {
+        throw new Error(`Request timed out (${url})`);
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+
   async getStatus() {
-    const res = await fetch("/api/status");
+    const res = await this.fetchWithTimeout("/api/status", {}, 8000);
     if (!res.ok) throw new Error("Failed to fetch status");
     return await res.json();
   },
 
   async getPSTs() {
-    const res = await fetch("/api/psts");
+    const res = await this.fetchWithTimeout("/api/psts", {}, 10000);
     if (!res.ok) throw new Error("Failed to fetch PSTs");
     return await res.json();
   },
@@ -22,8 +37,56 @@ const API = {
       body: JSON.stringify({ pst_path: pstPath })
     });
     if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.detail || "Failed to switch PST");
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `Failed to switch PST (HTTP ${res.status})`);
+    }
+    return await res.json();
+  },
+
+  async togglePST(pstPath, enabled) {
+    const res = await fetch("/api/psts/toggle", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pst_path: pstPath, enabled: Boolean(enabled) })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `Failed to toggle PST (HTTP ${res.status})`);
+    }
+    return await res.json();
+  },
+
+  async setPSTSelection(pstPaths) {
+    const res = await fetch("/api/psts/selection", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pst_paths: pstPaths })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `Failed to update PST selection (HTTP ${res.status})`);
+    }
+    return await res.json();
+  },
+
+  async removePST(pstPath) {
+    const res = await fetch("/api/psts/remove", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pst_path: pstPath })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `Failed to remove PST (HTTP ${res.status})`);
+    }
+    return await res.json();
+  },
+
+  async browseLocalPST() {
+    const res = await fetch("/api/psts/browse", { method: "POST" });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `Failed to browse PST file (HTTP ${res.status})`);
     }
     return await res.json();
   },
@@ -68,7 +131,7 @@ const API = {
     return await res.json();
   },
 
-  async getMessages({ folderPath, page = 1, pageSize = 50, sortBy = "timestamp", sortDir = "desc", filterType = "all", searchQuery = "" }) {
+  async getMessages({ folderPath, pstPath = null, page = 1, pageSize = 50, sortBy = "timestamp", sortDir = "desc", filterType = "all", searchQuery = "" }) {
     const params = new URLSearchParams({
       folder_path: folderPath,
       page: page.toString(),
@@ -77,6 +140,9 @@ const API = {
       sort_dir: sortDir,
       filter_type: filterType
     });
+    if (pstPath) {
+      params.append("pst_path", pstPath);
+    }
     if (searchQuery && searchQuery.trim()) {
       params.append("search_query", searchQuery.trim());
     }
@@ -86,11 +152,14 @@ const API = {
     return await res.json();
   },
 
-  async getMessageDetail(folderPath, msgIndex) {
+  async getMessageDetail(folderPath, msgIndex, pstPath = null) {
     const params = new URLSearchParams({
       folder_path: folderPath,
       msg_index: msgIndex.toString()
     });
+    if (pstPath) {
+      params.append("pst_path", pstPath);
+    }
     const res = await fetch(`/api/messages/detail?${params.toString()}`);
     if (!res.ok) throw new Error("Failed to fetch message detail");
     return await res.json();
@@ -116,28 +185,32 @@ const API = {
     return await this.globalSearch(params);
   },
 
-  async toggleFlag(folderPath, msgIndex, isFlagged) {
+  async toggleFlag(folderPath, msgIndex, isFlagged, pstPath = null) {
+    const payload = {
+      folder_path: folderPath,
+      msg_index: msgIndex,
+      is_flagged: isFlagged
+    };
+    if (pstPath) payload.pst_path = pstPath;
     const res = await fetch("/api/messages/flag", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        folder_path: folderPath,
-        msg_index: msgIndex,
-        is_flagged: isFlagged
-      })
+      body: JSON.stringify(payload)
     });
     return await res.json();
   },
 
-  async toggleRead(folderPath, msgIndex, isRead) {
+  async toggleRead(folderPath, msgIndex, isRead, pstPath = null) {
+    const payload = {
+      folder_path: folderPath,
+      msg_index: msgIndex,
+      is_read: isRead
+    };
+    if (pstPath) payload.pst_path = pstPath;
     const res = await fetch("/api/messages/read", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        folder_path: folderPath,
-        msg_index: msgIndex,
-        is_read: isRead
-      })
+      body: JSON.stringify(payload)
     });
     return await res.json();
   },
