@@ -314,6 +314,7 @@ impl AppState {
         let canon_str = canon.to_string_lossy().into_owned();
 
         if !enabled {
+            self.db.cancel_pst_indexing(&canon_str);
             {
                 let mut guard = self.inner.lock().unwrap();
                 if !guard.configured_psts.contains(&canon_str) {
@@ -412,8 +413,9 @@ impl AppState {
             }
         }
 
-        {
+        let prev_enabled = {
             let mut guard = self.inner.lock().unwrap();
+            let prev = guard.enabled_psts.clone();
             for p in &new_enabled {
                 guard.hidden_psts.remove(p);
                 if !guard.configured_psts.contains(p) {
@@ -421,6 +423,12 @@ impl AppState {
                 }
             }
             guard.enabled_psts = new_enabled.clone();
+            prev
+        };
+        for p in prev_enabled {
+            if !new_enabled.contains(&p) {
+                self.db.cancel_pst_indexing(&p);
+            }
         }
         self.persist_profiles();
         for h in to_index {
@@ -438,6 +446,7 @@ impl AppState {
                 .to_string_lossy()
                 .into_owned()
         };
+        self.db.cancel_pst_indexing(&canon);
         {
             let mut guard = self.inner.lock().unwrap();
             guard.enabled_psts.retain(|p| p != &canon);

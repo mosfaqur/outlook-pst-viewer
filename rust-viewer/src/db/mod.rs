@@ -40,6 +40,8 @@ pub struct DbManager {
     pub progress: Arc<Mutex<IndexProgress>>,
     pub is_indexing: Arc<Mutex<bool>>,
     pub stop_flag: Arc<Mutex<bool>>,
+    pub cancel_current_flag: Arc<Mutex<bool>>,
+    pub current_indexing_pst: Arc<Mutex<Option<String>>>,
     pub index_queue: Arc<Mutex<VecDeque<(PstHandle, bool)>>>,
 }
 
@@ -55,6 +57,8 @@ impl DbManager {
             progress: Arc::new(Mutex::new(IndexProgress::default())),
             is_indexing: Arc::new(Mutex::new(false)),
             stop_flag: Arc::new(Mutex::new(false)),
+            cancel_current_flag: Arc::new(Mutex::new(false)),
+            current_indexing_pst: Arc::new(Mutex::new(None)),
             index_queue: Arc::new(Mutex::new(VecDeque::new())),
         };
         mgr.init_schema()?;

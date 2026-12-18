@@ -7,10 +7,59 @@ use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 impl DbManager {
+    pub fn is_pst_fully_indexed(&self, pst_path: &str) -> bool {
+        let Ok(conn) = self.connect() else {
+            return false;
+        };
+        let Ok((status, stored_size)) = conn.query_row(
+            "SELECT status, file_size FROM pst_meta WHERE pst_path = ?1",
+            [pst_path],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1).unwrap_or(0))),
+        ) else {
+            return false;
+        };
+        if status != "complete" {
+            return false;
+        }
+        if stored_size > 0 {
+            if let Ok(meta) = std::fs::metadata(pst_path) {
+                if meta.len() as i64 != stored_size {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    pub fn cancel_pst_indexing(&self, pst_path: &str) {
+        {
+            let mut q = self.index_queue.lock().unwrap();
+            q.retain(|(h, _)| h.pst_path != pst_path);
+        }
+        if let Some(cur) = self.current_indexing_pst.lock().unwrap().as_deref() {
+            if cur == pst_path {
+                *self.cancel_current_flag.lock().unwrap() = true;
+            }
+        }
+    }
+
     pub fn start_indexing(&self, pst: PstHandle, force: bool) {
+        if !force && self.is_pst_fully_indexed(&pst.pst_path) {
+            return;
+        }
         {
             let mut running = self.is_indexing.lock().unwrap();
             if *running {
+                let is_current = self
+                    .current_indexing_pst
+                    .lock()
+                    .unwrap()
+                    .as_deref()
+                    == Some(pst.pst_path.as_str());
+                if is_current && !force {
+                    *self.cancel_current_flag.lock().unwrap() = false;
+                    return;
+                }
                 let mut q = self.index_queue.lock().unwrap();
                 if !q.iter().any(|(h, f)| h.pst_path == pst.pst_path && *f == force) {
                     q.push_back((pst, force));
@@ -20,6 +69,7 @@ impl DbManager {
             *running = true;
         }
         *self.stop_flag.lock().unwrap() = false;
+        *self.cancel_current_flag.lock().unwrap() = false;
 
         let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -67,23 +117,33 @@ impl DbManager {
         let started = Instant::now();
         let pst_path = pst.pst_path.clone();
 
+        if !force && self.is_pst_fully_indexed(&pst_path) {
+            return;
+        }
+
+        *self.current_indexing_pst.lock().unwrap() = Some(pst_path.clone());
+        *self.cancel_current_flag.lock().unwrap() = false;
+
         let (tx, rx) = mpsc::sync_channel::<IndexStreamEvent>(1024);
         if let Err(e) = pst.stream_index(tx) {
             eprintln!("Failed to start PST index stream: {e}");
+            *self.current_indexing_pst.lock().unwrap() = None;
             return;
         }
 
         let Ok(mut conn) = self.connect() else {
+            *self.current_indexing_pst.lock().unwrap() = None;
             return;
         };
 
         let mut total_messages_all = 0i64;
         let mut processed_count = 0i64;
+        let mut finished_cleanly = false;
         let mut batch: Vec<IndexedMessageItem> = Vec::with_capacity(500);
         const BATCH_SIZE: usize = 500;
 
         while let Ok(ev) = rx.recv() {
-            if *self.stop_flag.lock().unwrap() {
+            if *self.stop_flag.lock().unwrap() || *self.cancel_current_flag.lock().unwrap() {
                 break;
             }
             match ev {
@@ -98,21 +158,6 @@ impl DbManager {
                     collect(&tree, &mut flat);
                     total_messages_all = flat.iter().map(|f| f.message_count).sum();
                     self.progress.lock().unwrap().total_messages = total_messages_all;
-
-                    if !force {
-                        if let Ok((indexed, status)) = conn.query_row(
-                            "SELECT indexed_messages, status FROM pst_meta WHERE pst_path = ?1",
-                            [&pst_path],
-                            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-                        ) {
-                            if status == "complete" && indexed >= total_messages_all {
-                                let mut p = self.progress.lock().unwrap();
-                                p.processed_messages = total_messages_all;
-                                p.percent = 100.0;
-                                return;
-                            }
-                        }
-                    }
 
                     if let Ok(tx_sql) = conn.transaction() {
                         for f in &flat {
@@ -161,6 +206,10 @@ impl DbManager {
                     if batch.len() >= BATCH_SIZE {
                         commit_batch(&mut conn, &pst_path, &batch);
                         batch.clear();
+                        let _ = conn.execute(
+                            "UPDATE pst_meta SET indexed_messages = ?1 WHERE pst_path = ?2",
+                            params![processed_count, pst_path],
+                        );
                         let mut p = self.progress.lock().unwrap();
                         p.processed_messages = processed_count;
                         p.percent = ((processed_count as f64 / total_messages_all.max(1) as f64)
@@ -174,6 +223,7 @@ impl DbManager {
                     self.progress.lock().unwrap().indexed_folders += 1;
                 }
                 IndexStreamEvent::Finished => {
+                    finished_cleanly = true;
                     break;
                 }
                 IndexStreamEvent::Error(e) => {
@@ -188,15 +238,21 @@ impl DbManager {
             batch.clear();
         }
 
+        let final_status = if finished_cleanly { "complete" } else { "paused" };
         let _ = conn.execute(
-            "UPDATE pst_meta SET indexed_messages = ?1, last_indexed_at = datetime('now'), status = 'complete' WHERE pst_path = ?2",
-            params![processed_count, pst_path],
+            "UPDATE pst_meta SET indexed_messages = ?1, last_indexed_at = datetime('now'), status = ?2 WHERE pst_path = ?3",
+            params![processed_count, final_status, pst_path],
         );
 
         let mut p = self.progress.lock().unwrap();
         p.processed_messages = processed_count;
-        p.percent = 100.0;
+        if finished_cleanly {
+            p.percent = 100.0;
+        }
         p.elapsed_seconds = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
+        drop(p);
+        *self.current_indexing_pst.lock().unwrap() = None;
+        *self.cancel_current_flag.lock().unwrap() = false;
     }
 }
 
